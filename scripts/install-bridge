@@ -1,0 +1,128 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+RAW_BASE="${ROAM_OMARCHY_RAW_BASE:-https://raw.githubusercontent.com/harpreetchima/roam-omarchy-theme/main}"
+PORT="${ROAM_OMARCHY_PORT:-47391}"
+DRY_RUN=0
+
+while (( $# > 0 )); do
+  case "$1" in
+    --port)
+      PORT="${2:-}"
+      shift 2
+      ;;
+    --dry-run)
+      DRY_RUN=1
+      shift
+      ;;
+    -h|--help)
+      echo "Usage: install-bridge [--port 47391] [--dry-run]"
+      echo "Installs the read-only 127.0.0.1 Omarchy palette bridge and theme-set hook."
+      exit 0
+      ;;
+    *)
+      echo "Unknown option: $1" >&2
+      exit 2
+      ;;
+  esac
+done
+
+if ! [[ $PORT =~ ^[0-9]+$ ]] || (( PORT < 1024 || PORT > 65535 )); then
+  echo "Error: invalid port '$PORT' (expected 1024-65535)." >&2
+  exit 2
+fi
+
+OMARCHY_BIN="$(command -v omarchy || true)"
+if [[ -z $OMARCHY_BIN ]]; then
+  echo "Error: 'omarchy' command not found in PATH." >&2
+  exit 1
+fi
+OMARCHY_BIN="$(realpath "$OMARCHY_BIN")"
+
+LIB_DIR="$HOME/.local/lib/roam-omarchy-theme"
+BRIDGE_DST="$LIB_DIR/omarchy-bridge.py"
+UNIT_DIR="$HOME/.config/systemd/user"
+UNIT_DST="$UNIT_DIR/roam-omarchy-bridge.service"
+OLD_HOOK="$HOME/.config/omarchy/hooks/theme-set.d/20-roam-omarchy-desktop"
+
+LOCAL_ROOT=""
+if [[ -n ${BASH_SOURCE[0]:-} && -f ${BASH_SOURCE[0]} ]]; then
+  CANDIDATE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+  if [[ -f "$CANDIDATE/scripts/omarchy-bridge.py" ]]; then
+    LOCAL_ROOT="$CANDIDATE"
+  fi
+fi
+
+if (( DRY_RUN )); then
+  echo "Dry run plan:"
+  if [[ -n $LOCAL_ROOT ]]; then
+    echo "  1. Copy $LOCAL_ROOT/scripts/omarchy-bridge.py -> $BRIDGE_DST"
+  else
+    echo "  1. Download $RAW_BASE/scripts/omarchy-bridge.py -> $BRIDGE_DST"
+  fi
+  echo "  2. Write systemd user service: $UNIT_DST (127.0.0.1:$PORT, omarchy=$OMARCHY_BIN)"
+  echo "  3. Enable & start roam-omarchy-bridge.service"
+  echo "  4. Install Omarchy theme-set hook: 20-roam-omarchy-bridge"
+  exit 0
+fi
+
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
+
+install -d -m 755 "$LIB_DIR" "$UNIT_DIR"
+
+if [[ -n $LOCAL_ROOT ]]; then
+  install -m 755 "$LOCAL_ROOT/scripts/omarchy-bridge.py" "$BRIDGE_DST"
+else
+  curl -fsSL "$RAW_BASE/scripts/omarchy-bridge.py" -o "$TMP_DIR/omarchy-bridge.py"
+  install -m 755 "$TMP_DIR/omarchy-bridge.py" "$BRIDGE_DST"
+fi
+
+cat > "$UNIT_DST" <<EOF
+[Unit]
+Description=Roam Omarchy Theme local palette bridge (read-only 127.0.0.1)
+After=default.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 %h/.local/lib/roam-omarchy-theme/omarchy-bridge.py --port ${PORT} --omarchy ${OMARCHY_BIN}
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target
+EOF
+chmod 644 "$UNIT_DST"
+
+HOOK_TMP="$TMP_DIR/20-roam-omarchy-bridge"
+if [[ -n $LOCAL_ROOT && -f "$LOCAL_ROOT/hooks/theme-set.d/20-roam-omarchy-bridge" ]]; then
+  cp "$LOCAL_ROOT/hooks/theme-set.d/20-roam-omarchy-bridge" "$HOOK_TMP"
+else
+  cat > "$HOOK_TMP" <<'EOF'
+#!/bin/bash
+# Omarchy theme-set hook for roam-omarchy-theme.
+# Wakes the local loopback SSE bridge without polling.
+set -u
+
+systemctl --user kill -s SIGUSR1 roam-omarchy-bridge.service >/dev/null 2>&1 || true
+EOF
+fi
+
+rm -f -- "$OLD_HOOK" "$LIB_DIR/sync-palette.py" "$LIB_DIR/sync_roam_desktop.py" "$LIB_DIR/desktop-config.json"
+"$OMARCHY_BIN" hook install theme-set "$HOOK_TMP"
+
+systemctl --user daemon-reload
+systemctl --user enable --now roam-omarchy-bridge.service
+systemctl --user restart roam-omarchy-bridge.service
+
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  if curl -fsS "http://127.0.0.1:${PORT}/palette.json" >/dev/null 2>&1; then
+    echo "Omarchy bridge is live on http://127.0.0.1:${PORT}"
+    exit 0
+  fi
+  sleep 0.2
+done
+
+echo "Installed roam-omarchy-bridge.service, but http://127.0.0.1:${PORT}/palette.json did not respond yet." >&2
+echo "Check logs with: journalctl --user -u roam-omarchy-bridge.service -n 20" >&2
+exit 1

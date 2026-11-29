@@ -1,4 +1,4 @@
-npm install
-gulp css
-npm run add_css
-npm run build
+#!/usr/bin/env bash
+set -euo pipefail
+
+node scripts/build.mjs

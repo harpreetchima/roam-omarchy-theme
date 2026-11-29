@@ -1,8 +1,0 @@
-{
-  "include": ["src/index.ts", "src/components/*.ts"],
-  "exclude": ["node_modules"],
-  "compilerOptions": {
-    "strict": true,
-    "skipLibCheck": true
-  }
-}

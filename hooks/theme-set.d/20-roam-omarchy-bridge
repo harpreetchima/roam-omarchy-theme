@@ -1,0 +1,6 @@
+#!/bin/bash
+# Omarchy theme-set hook for roam-omarchy-theme.
+# Wakes the local loopback SSE bridge without polling.
+set -u
+
+systemctl --user kill -s SIGUSR1 roam-omarchy-bridge.service >/dev/null 2>&1 || true
