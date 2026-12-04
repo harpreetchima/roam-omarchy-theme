@@ -1,6 +1,9 @@
 import importlib.util
 import json
+import os
 from pathlib import Path
+import subprocess
+import tempfile
 import threading
 import unittest
 import urllib.error
@@ -125,6 +128,49 @@ class TestOmarchyBridge(unittest.TestCase):
             state.close()
             server.shutdown()
             server.server_close()
+
+
+class TestInstallBridgeRef(unittest.TestCase):
+    """install-bridge downloads the bridge from the pinned git ref (dry run, offline)."""
+
+    def dry_run(self, *args, env=None):
+        script = (ROOT / "scripts" / "install-bridge").read_text()
+        with tempfile.TemporaryDirectory() as home:
+            bin_dir = Path(home) / "bin"
+            bin_dir.mkdir()
+            fake = bin_dir / "omarchy"
+            fake.write_text("#!/bin/sh\nexit 0\n")
+            fake.chmod(0o755)
+            run_env = {"HOME": home, "PATH": f"{bin_dir}:/usr/bin:/bin", **(env or {})}
+            # Piped like `curl ... | bash`, so no local checkout is used.
+            return subprocess.run(
+                ["bash", "-s", "--", "--dry-run", *args],
+                input=script,
+                capture_output=True,
+                text=True,
+                env=run_env,
+                timeout=20,
+            )
+
+    def download_line(self, result):
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return next(line for line in result.stdout.splitlines() if "Download" in line)
+
+    def test_defaults_to_main(self):
+        line = self.download_line(self.dry_run())
+        self.assertIn("roam-omarchy-theme/main/scripts/omarchy-bridge.py (ref main)", line)
+
+    def test_ref_from_environment_and_flag(self):
+        line = self.download_line(self.dry_run(env={"ROAM_OMARCHY_REF": "v1.2.3"}))
+        self.assertIn("roam-omarchy-theme/v1.2.3/scripts/omarchy-bridge.py (ref v1.2.3)", line)
+        line = self.download_line(self.dry_run("--ref", "v2.0.0", env={"ROAM_OMARCHY_REF": "v1.2.3"}))
+        self.assertIn("roam-omarchy-theme/v2.0.0/scripts/omarchy-bridge.py (ref v2.0.0)", line)
+
+    def test_rejects_unsafe_refs(self):
+        for ref in ["bad ref", "a;b", "../main", "$(id)", "-x", "a//b"]:
+            result = self.dry_run("--ref", ref)
+            self.assertEqual(result.returncode, 2, ref)
+            self.assertIn("invalid ref", result.stderr)
 
 
 if __name__ == "__main__":

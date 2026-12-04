@@ -1,10 +1,13 @@
 {
   "name": "roam-omarchy-theme",
   "version": "1.0.0",
-  "description": "Device-local Omarchy desktop palettes for Roam Research, built on Blueprint",
+  "description": "Device-local Omarchy desktop palettes for Roam Research: recolors Roam Studio, or falls back to Blueprint",
   "license": "MIT",
   "scripts": {
     "build": "node scripts/build.mjs",
-    "test": "node --test tests/extension.test.cjs && /usr/bin/python3 -m unittest discover -s tests -p 'test_*.py'"
+    "test": "node --test tests/extension.test.cjs tests/roamstudio.test.cjs && /usr/bin/python3 -m unittest discover -s tests -p 'test_*.py'"
+  },
+  "config": {
+    "releaseRef": "main"
   }
 }

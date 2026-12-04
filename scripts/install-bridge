@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-RAW_BASE="${ROAM_OMARCHY_RAW_BASE:-https://raw.githubusercontent.com/harpreetchima/roam-omarchy-theme/main}"
+# The git ref (branch, tag or commit) to fetch the bridge from. Releases pin it, so
+# the bridge matches the extension that printed this command (see README).
+REF="${ROAM_OMARCHY_REF:-main}"
 PORT="${ROAM_OMARCHY_PORT:-47391}"
 DRY_RUN=0
 
@@ -11,13 +13,18 @@ while (( $# > 0 )); do
       PORT="${2:-}"
       shift 2
       ;;
+    --ref)
+      REF="${2:-}"
+      shift 2
+      ;;
     --dry-run)
       DRY_RUN=1
       shift
       ;;
     -h|--help)
-      echo "Usage: install-bridge [--port 47391] [--dry-run]"
+      echo "Usage: install-bridge [--port 47391] [--ref main] [--dry-run]"
       echo "Installs the read-only 127.0.0.1 Omarchy palette bridge and theme-set hook."
+      echo "--ref (or ROAM_OMARCHY_REF) picks the git branch, tag or commit to download from."
       exit 0
       ;;
     *)
@@ -31,6 +38,12 @@ if ! [[ $PORT =~ ^[0-9]+$ ]] || (( PORT < 1024 || PORT > 65535 )); then
   echo "Error: invalid port '$PORT' (expected 1024-65535)." >&2
   exit 2
 fi
+
+if ! [[ $REF =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$ ]] || [[ $REF == *..* || $REF == *//* || $REF == */ ]]; then
+  echo "Error: invalid ref '$REF' (expected a branch, tag or commit, e.g. v1.0.0)." >&2
+  exit 2
+fi
+RAW_BASE="${ROAM_OMARCHY_RAW_BASE:-https://raw.githubusercontent.com/harpreetchima/roam-omarchy-theme/$REF}"
 
 OMARCHY_BIN="$(command -v omarchy || true)"
 if [[ -z $OMARCHY_BIN ]]; then
@@ -58,7 +71,7 @@ if (( DRY_RUN )); then
   if [[ -n $LOCAL_ROOT ]]; then
     echo "  1. Copy $LOCAL_ROOT/scripts/omarchy-bridge.py -> $BRIDGE_DST"
   else
-    echo "  1. Download $RAW_BASE/scripts/omarchy-bridge.py -> $BRIDGE_DST"
+    echo "  1. Download $RAW_BASE/scripts/omarchy-bridge.py (ref $REF) -> $BRIDGE_DST"
   fi
   echo "  2. Write systemd user service: $UNIT_DST (127.0.0.1:$PORT, omarchy=$OMARCHY_BIN)"
   echo "  3. Enable & start roam-omarchy-bridge.service"
