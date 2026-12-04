@@ -235,7 +235,7 @@ about 30–120 ms, and rendering takes under 40 ms.
 
 A headless Chromium 158 run checked the built `extension.js` with no network, a
 fake bridge, real Minimal and Quattro themes from that commit and the pinned
-Blueprint CSS. It ran two cases: Omarchy dark on a light OS, and Omarchy light
+Blueprint CSS at the time. It ran two cases: Omarchy dark on a light OS, and Omarchy light
 on a dark OS. It confirmed:
 
 - `#blueprint-css` is suppressed whether it loads before or after Roam Studio,
@@ -280,7 +280,11 @@ runtime transfer.) `extension.js` injects the stylesheet only while a validated
 local Omarchy palette is active on Linux. `src/blueprint.mjs` and
 `src/upstream.mjs` are build-time modules only.
 
-A changed upstream source hash fails the build and requires a new review.
+The vendored stylesheet is pinned to
+[`fc84719`](https://github.com/rcvd/blueprint/commit/fc847194fee8ac029be34ef7edd94b7f3d394220).
+The tokenizer wraps 6,684 color expressions, 98 references to Roam's color
+variables and 14 inversion filters in the original rules. A changed upstream
+source hash fails the build and requires a new review.
 
 ### Role decisions
 
@@ -301,6 +305,9 @@ A changed upstream source hash fails the build and requires a new review.
 | Hairline shadow outlines | Palette-derived border |
 | Blurred elevation shadows / gradient highlights | Separate palette/opacity roles, with original lengths, stops, and shadow order intact |
 | Diagram and graph defaults | Semantic custom properties; no blanket SVG/path/node recoloring |
+| Import, export and file transfer dialogs | Semantic surface, text, border and state roles for the custom properties Roam consumes |
+| Callouts | Ink and background tints for their individual intent colors |
+| Roam Agent Chat | Contrasting send and stop states, pickers, history and composer text, and status ink and glows for run cards |
 
 Optional terminal shades remain valid source fields, but are not automatically
 promoted to body text or large panel surfaces. Dark-mode elevation can use
@@ -313,12 +320,21 @@ Blueprint colors.
 
 ### Mode authority and content boundaries
 
-All 620 `prefers-color-scheme: dark` blocks are retained and gated with a
+All 193 `prefers-color-scheme: dark` blocks (1,597 rules) are retained and gated with a
 zero-specificity `:where(:not(html[data-omarchy-active="true"], ...))` selector
-while local following is active. The extension's `bp3-light`/`bp3-dark` classes
-select the matching mode branch, and `palette.css` sets `color-scheme` from
-`data-omarchy-mode`. Responsive media, layout, fonts, spacing, and declaration
-order do not change.
+while local following is active. The tokenizer matches each auto-dark selector
+and its declarations against explicit dark rules, accounting for upstream's
+`:where(html:not(.bp3-light))` and root-scoped forms. It emits 1,398 rules
+for selectors without an exact counterpart. Those copies match only while
+following an Omarchy dark palette and preserve the original selector specificity
+and cascade position. The extension's `bp3-light`/`bp3-dark` classes and
+`color-scheme` select the matching `light-dark()` branch independently of the OS.
+Responsive media, layout, fonts, spacing and declaration order stay intact.
+
+Blueprint's top-bar run-card gradient supplies four arguments to one
+`light-dark()` call. The active palette provides valid gradient stops for that
+card. The round-trip test recovers the entire original stylesheet, including
+both branches of each `light-dark()` expression and the original gradient.
 
 Every original inversion filter resolves to `none` while following so direct
 diagram/graph colors are not inverted twice. Authored diagram fills, edge
@@ -327,8 +343,8 @@ rewritten or counter-inverted.
 
 Intentionally preserved color values:
 
-- 16 declarations in authored yellow highlight span rules (fixed contrasting ink).
-- 4 white backgrounds for WorkBench embedded HTML documents.
-- 232 fully transparent colors in invisible shadows and gradient endpoints.
+- 8 foreground and background values in authored yellow highlight rules.
+- 1 white background for WorkBench embedded HTML documents.
+- 298 fully transparent colors in invisible shadows and gradient endpoints.
 - 4 Zotero-Roam legacy comma-separated HSL channel tuples (their actual
   color-valued custom properties and Blueprint plugin UI rules are tokenized).

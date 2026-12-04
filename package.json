@@ -5,7 +5,7 @@
   "license": "MIT",
   "scripts": {
     "build": "node scripts/build.mjs",
-    "test": "node --test tests/extension.test.cjs tests/roamstudio.test.cjs && /usr/bin/python3 -m unittest discover -s tests -p 'test_*.py'"
+    "test": "node --test tests/blueprint.test.mjs tests/extension.test.cjs tests/roamstudio.test.cjs && /usr/bin/python3 -m unittest discover -s tests -p 'test_*.py'"
   },
   "config": {
     "releaseRef": "main"

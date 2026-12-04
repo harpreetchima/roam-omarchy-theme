@@ -5,11 +5,15 @@
  * See design.md for the reviewed role inventory and intentional exclusions.
  */
 import { createHash } from "node:crypto";
-import { supportedHashes } from "./upstream.mjs";
+import { upstreamSha256 } from "./upstream.mjs";
 
 const ACTIVE = 'html[data-omarchy-active="true"]';
 const OS_GATE = `:where(:not(${ACTIVE}, ${ACTIVE} *))`;
 const DARK_MEDIA = "@media (prefers-color-scheme: dark)";
+const AUTO_DARK_PREFIX = /^(?::where\(html:not\(\.bp3-light\)\)|html:not\(\.bp3-light\))(?=\s)/;
+const AUTO_DARK_ROOT = /^(html|(?::root)+):where\(:not\(\.bp3-light\)\)/;
+const EXPLICIT_DARK = /^(?:(html|(?::root)+))?\.bp3-dark(?=\s|$)/;
+const LOCAL_DARK = `${ACTIVE}.bp3-dark`;
 const canonical = (value) => value.toLowerCase().replace(/\s+/g, "");
 
 // Enumerated Blueprint colors, NOT theme-name presets or nearest-color guesses.
@@ -20,15 +24,21 @@ function family(role, literals) {
 family("accent", [
   "hsl(203, 82%, 41%)", "#106ba3", "#0e5a8a", "#137cbd", "#2b95d6",
   "#48aff0", "#47aff0", "#0e5b8b", "rgba(7.38%, 48.8446666667%, 74.62%, 1)",
+  "#7cb3d7", "#1c2e3f", "#2c4a70", "#1e3a5f", "#1e3a52",
+  "#60a5fa", "#3b82f6", "#93c5fd", "#2563eb", "#64b5f6", "#6bbfff", "#8ab4f8", "#5b8def",
 ]);
-family("red", ["red", "#a82a2a", "#c23030", "rgb(219, 57, 57)", "#ff7373", "rgb(245, 86, 86)"]);
-family("orange", ["#a66321", "#bf7326", "hsl(30, 70%, 51%)", "#ffb366", "#d13913", "#c99765"]);
-family("green", ["#0a6640", "#0d8050", "hsl(155, 82%, 33%)", "#15b371", "#3dcc91", "#238c2c"]);
-family("yellow", ["#d99e0b", "#ffc940", "rgb(166, 121, 8)", "#728c23", "#87a629"]);
+family("red", ["red", "#a82a2a", "#c23030", "rgb(219, 57, 57)", "#ff7373", "rgb(245, 86, 86)", "#db3737", "#5c1a1a", "#f5a5a5", "#f92672"]);
+family("orange", ["#a66321", "#bf7326", "hsl(30, 70%, 51%)", "#ffb366", "#d13913", "#c99765",
+  "#d9822b", "#f29d49", "#332a1f", "#3d3325", "#ffa940", "#ffa726", "#fd971f", "#f59e0b"]);
+family("green", ["#0a6640", "#0d8050", "hsl(155, 82%, 33%)", "#15b371", "#3dcc91", "#238c2c",
+  "#0f9960", "#97b757", "#a6e22e", "#1d4428", "#a3d9a5", "#1e3a2a", "#0e4429", "#006d32", "#26a641", "#39d353"]);
+family("yellow", ["#d99e0b", "#ffc940", "rgb(166, 121, 8)", "#728c23", "#87a629", "#fbd065", "#fbbf24",
+  "#e6db74", "#bf8c0a", "#d69e2e", "#3d3613", "#5c4813", "#ffd966", "#3d3420", "#4a4028", "#3f3105", "#634e11", "#f7e7a1"]);
 family("blue", ["#2965cc", "#4580e6", "#669eff"]);
-family("cyan", ["#00b3a4", "#2ee6d6", "#14ccbd"]);
-family("magenta", ["#db2c6f", "#8f398f", "#c274c2", "#f5498b"]);
-family("brown", ["#96622d", "#b07b46"]);
+family("cyan", ["#00b3a4", "#2ee6d6", "#14ccbd", "#68c1ee", "#5998a6", "#1badcb", "#66d9ef", "#9effff"]);
+family("magenta", ["#db2c6f", "#8f398f", "#c274c2", "#f5498b", "#bdadff", "#ae81ff", "#998bff", "#bc6283",
+  "#634dbf", "#4a2447", "#f472b6", "#701a43", "#3d1f33"]);
+family("brown", ["#96622d", "#b07b46", "#bc9262"]);
 
 const neutrals = new Set([
   "#ffffff", "#fff", "white", "black", "grey", "gray", "#10161a", "#182026",
@@ -36,8 +46,23 @@ const neutrals = new Set([
   "#8a9ba8", "#a7b6c2", "#bfccd6", "#ced9e0", "#d8e1e8", "#e1e8ed",
   "#ebf1f5", "#f5f8fa", "#d4d8de", "#ececec", "#696969", "#a8c2ce",
   "rgb(245,248,250)", "rgb(206,217,224)", "rgb(213,218,223)",
+  "hsl(204,33%,97%)", "rgb(6.2745098039%,8.6274509804%,0.65%)", "rgb(6.2745098039%,8.6274509804%,1.3%)",
+  "#272822", "#f8f8f2", "#49483e", "#d0d0d0", "#f8f8f0", "#75715e", "#373831", "#b8c1c7", "#3e413e", "#2d333b",
+  "#d0b694", "#1c2127", "#abb3bf", "#252a31", "#2a3844", "#2a3540", "#3a4a56", "#1e2a33", "#253240", "#2a3a48",
+  "#c5d0d8", "#1a2533", "#1e2a3a", "#3d5a80", "#bcc", "#999", "#e0e0e0", "#404854", "#1f2933",
 ]);
-const secondary = new Set(["#5c7080", "#738694", "#8a9ba8", "#a7b6c2", "#bfccd6", "#ced9e0", "#696969", "grey", "gray"]);
+const secondary = new Set(["#5c7080", "#738694", "#8a9ba8", "#a7b6c2", "#bfccd6", "#ced9e0", "#696969",
+  "grey", "gray", "#d0d0d0", "#75715e", "#b8c1c7", "#abb3bf", "#bcc", "#999", "#d0b694"]);
+const opaqueTints = new Set([
+  "#1c2e3f", "#2c4a70", "#1e3a5f", "#1e3a52", "#5c1a1a", "#332a1f", "#3d3325",
+  "#1d4428", "#1e3a2a", "#3d3613", "#5c4813", "#3d3420", "#4a4028", "#3f3105", "#4a2447", "#3d1f33",
+]);
+const zoteroColors = new Map([
+  ["--zr-accent-1", "hsla(var(--zr-accent-1-hsl),100%)"],
+  ["--zr-accent-2", "hsla(var(--zr-accent-2-hsl),100%)"],
+  ["--zr-negative-co", "hsla(var(--zr-negative-hsl),100%)"],
+  ["--zr-positive-co", "hsla(var(--zr-positive-hsl),100%)"],
+]);
 
 const pluginRoles = {
   "--zr-accent-1": "accent-ink", "--zr-accent-2": "orange-ink",
@@ -64,6 +89,25 @@ const graphRoles = {
   "--graph-overview-default-edge-color": "graph-edge",
   "--graph-overview-selected-edge-color": "role-accent",
   "--graph-overview-unselected-edge-color": "graph-muted-edge",
+};
+const roamRoles = {
+  "--ft-bg": "surface", "--ft-text": "text", "--ft-text-secondary": "text-secondary",
+  "--ft-border": "border", "--ft-info-bg": "surface-raised", "--ft-info-border": "border",
+  "--ft-icon": "text-secondary", "--ft-code": "text-secondary",
+  "--ex-text": "text", "--ex-border": "border", "--ex-icon": "text-secondary", "--ex-label": "text-secondary",
+  "--im-bg": "surface", "--im-text": "text", "--im-text-secondary": "text-secondary", "--im-border": "border",
+  "--im-list-bg": "inset", "--im-list-hover": "hover", "--im-list-selected": "active-surface",
+  "--im-icon": "text-secondary", "--im-info": "text-secondary", "--im-warning": "orange-ink",
+  "--background-color": "hover", "--icon-color-top": "text-secondary",
+  "--highlight-color": "role-yellow", "--inline-highlight-color": "yellow-tint",
+};
+// These names belong to Roam's own stylesheet. Map their references so restored
+// dark rules cannot pull stock colors back in through inherited variables.
+const roamReferences = {
+  "--dark-bg": "page", "--dark-bg-2": "inset", "--dark-bg-3": "surface-raised",
+  "--dark-bg-4": "border", "--dark-bg-embed": "surface", "--dark-left-bg": "surface",
+  "--dark-ff": "text", "--dark-hl": "hover", "--dark-icon-color": "text-secondary",
+  "--bp-app-background": "surface-raised",
 };
 
 // Commas/semicolons in quoted selectors and nested functions are not delimiters.
@@ -150,12 +194,15 @@ function declarations(body) {
 
 function colorTokens(value) {
   const tokens = [];
-  const re = /(?:\b(?:rgba?|hsla?)\(|#[\da-f]{3,8}\b|\b(?:black|white|red|grey|gray)\b)/gi;
+  const re = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\/\*[\s\S]*?\*\/|\burl\(|\bvar\((--[\w-]+)|\b(?:rgba?|hsla?)\(|#[\da-f]{3,8}\b|(?<![\w-])(?:black|white|red|grey|gray)(?![\w-])/gi;
   let match;
   while ((match = re.exec(value))) {
+    if (/^["']|^\/\*/.test(match[0])) continue;
+    const reference = match[1];
+    if (reference && !Object.hasOwn(roamReferences, reference)) continue;
     const start = match.index;
     let end = re.lastIndex;
-    if (match[0].endsWith("(")) {
+    if (reference || match[0].endsWith("(")) {
       let depth = 1;
       while (end < value.length && depth) {
         if (value[end] === "(") depth++;
@@ -165,7 +212,7 @@ function colorTokens(value) {
       if (depth) throw new Error(`Unclosed color function: ${value}`);
       re.lastIndex = end;
     }
-    tokens.push({ start, end, literal: value.slice(start, end) });
+    if (match[0].toLowerCase() !== "url(") tokens.push({ start, end, literal: value.slice(start, end), reference });
   }
   return tokens;
 }
@@ -180,12 +227,16 @@ function colorFamily(literal) {
   const hsla = key.match(/^hsla\((.*),([^,]+)\)$/);
   if (rgba) {
     const base = rgba[1];
-    if (["16,22,26", "24,32,38", "255,255,255", "92,112,128", "167,182,194", "138,155,168", "115,134,148", "191,204,214", "206,217,224", "57,75,89", "#e1e8ed"].includes(base)) return "neutral";
-    if (["7.38%,48.8446666667%,74.62%", "16,107,163", "72,175,240", "19,124,189", "14,90,138", "125,188,255"].includes(base)) return "accent";
-    if (["219,57,57", "194,48,48", "255,115,115"].includes(base)) return "red";
-    if (["85.3%,51%,16.7%", "191,115,38", "255,179,102"].includes(base)) return "orange";
-    if (["5.94%,60.06%,37.51%", "13,128,80", "61,204,145"].includes(base)) return "green";
-    if (base === "255,201,64") return "yellow";
+    if (["0,0,0", "16,22,26", "24,32,38", "41,55,66", "48,64,77", "255,255,255", "92,112,128", "167,182,194", "138,155,168",
+      "115,134,148", "191,204,214", "206,217,224", "57,75,89", "245,248,250", "73,72,62", "#e1e8ed"].includes(base)) return "neutral";
+    if (["7.38%,48.8446666667%,74.62%", "16,107,163", "72,175,240", "19,124,189", "14,90,138", "125,188,255",
+      "72,176,240", "0,110,227", "43,149,214", "91,141,239"].includes(base)) return "accent";
+    if (["219,57,57", "194,48,48", "255,115,115", "219,55,55"].includes(base)) return "red";
+    if (["85.3%,51%,16.7%", "191,115,38", "255,179,102", "217,130,43", "242,157,73"].includes(base)) return "orange";
+    if (["5.94%,60.06%,37.51%", "13,128,80", "61,204,145", "15,153,96"].includes(base)) return "green";
+    if (["255,201,64", "251,208,101", "217,158,11"].includes(base)) return "yellow";
+    if (base === "104,193,238") return "cyan";
+    if (["189,173,255", "99,77,191"].includes(base)) return "magenta";
   }
   if (hsla && hsla[1] === "0,0%,100%") return "neutral";
   return null;
@@ -200,20 +251,25 @@ function alpha(literal) {
 // Selector-context exceptions come BEFORE neutral color lookup. White can be an
 // input surface, ordinary dark-mode text, or inverse text on a colored button.
 function roleFor(property, literal, selector, value, offset) {
-  if (pluginRoles[property]) return pluginRoles[property];
-  if (diagramRoles[property]) return diagramRoles[property];
-  if (graphRoles[property]) return graphRoles[property];
+  const key = canonical(literal);
+  if (zoteroColors.get(property) === key) return pluginRoles[property];
   const kind = colorFamily(literal);
   if (!kind) throw new Error(`Unreviewed color ${literal} in ${selector} { ${property}: ${value} }`);
   const opacity = alpha(literal);
   if (opacity === 0) return null; // Intentional invisible shadow/gradient endpoint.
+  const fixedRole = pluginRoles[property] ?? diagramRoles[property] ?? graphRoles[property] ?? roamRoles[property];
+  if (fixedRole) return fixedRole;
+  if (property === "--rm-agent-run-glow") return kind === "neutral" ? "shadow" : `${kind}-halo`;
+  if (property === "--callout-color") return kind === "neutral" ? "text-secondary" : `${kind}-ink`;
+  if (property === "--_callout-bg") return kind === "neutral" ? "hover" : `${kind}-tint`;
   const foreground = property === "color" || property === "fill" || property === "stroke";
   const border = property.startsWith("border") || property.startsWith("outline");
   const background = property.startsWith("background");
-  const disabled = /:disabled|\.bp3-disabled|aria-disabled=true/.test(selector.replace(/:not\([^)]*\)/g, ""));
+  const disabled = /:disabled|\.bp3-(?:disabled|text-disabled)\b|aria-disabled=true/.test(selector.replace(/:not\([^)]*\)/g, ""));
   const intent = selector.match(/bp3-intent-(primary|danger|success|warning)/)?.[1];
   const intentFamily = { primary: "accent", danger: "red", success: "green", warning: "orange" }[intent];
-  const inverse = /rm-command-palette__shortcut|bp3-tooltip|rm-hotkeys-hotkey__part|bp3-slider-label|\.bp3-tag\b/.test(selector) && !/roamjs-workbench-livepreview/.test(selector);
+  const inverse = /rm-command-palette__shortcut|bp3-tooltip|rm-hotkeys-hotkey__part|bp3-slider-label|\.bp3-tag\b/.test(selector)
+    && !/roamjs-workbench-livepreview|\.bp3-tag\.bp3-minimal/.test(selector);
   const solidIntent = intentFamily && /\.bp3-button|\.bp3-tag|\.bp3-menu-item|\.bp3-toast/.test(selector)
     && !/bp3-minimal|bp3-outlined|rm-install-menu-item/.test(selector)
     && (/\.bp3-button|\.bp3-tag|\.bp3-toast/.test(selector) || /\.bp3-active/.test(selector));
@@ -222,9 +278,28 @@ function roleFor(property, literal, selector, value, offset) {
   const pill = /\.rm-clickable-pill\b/.test(selector);
   const warningButton = /(?:rm-roam-css|rm-code-warning)--(in)?active.*\.bp3-button/.test(selector);
   const fillState = /:active|\.bp3-active/.test(selector) ? "-active" : /:hover/.test(selector) ? "-hover" : "";
-  if (selector.includes("::selection") || selector.includes("cm-selectionBackground")) return "selection-bg";
+  if (/::(?:-moz-)?selection|cm-selectionBackground/.test(selector)) return foreground ? "selection-fg" : "selection-bg";
   if (selector.includes(".rm-highlight") && !selector.includes(".css-a759x7")) return foreground ? "text" : "yellow-tint";
   if (selector.includes("block-highlight-blue") && background && !selector.includes("rm-bullet__inner")) return "selection-bg";
+  if (property === "text-decoration-color") return "text-secondary";
+  const streak = selector.match(/\.rm-streak__day-([0-4])\b/);
+  if (streak && background) return `streak-${streak[1]}`;
+  if (/\.rm-agent-chat-send\b/.test(selector)) {
+    if (foreground) return "page";
+    if (background) return `accent-fill${fillState}`;
+  }
+  if (/\.rm-agent-chat-send-kbd\b/.test(selector)) {
+    if (foreground) return "page";
+    if (background) return "on-fill-overlay";
+  }
+  if (/\.rm-agent-chat-slot\b/.test(selector) && background && kind === "accent") return "accent-fill";
+  if (/\.rm-agent-chat-history-list\b/.test(selector) && background) return "shadow";
+  if (/\.rm-agent-chat-header-divider\b/.test(selector) && background) return "border";
+  if (/\.rm-selected-duplicate-block::after\b/.test(selector) && background) {
+    return ["#a7b6c2", "#30404d"].includes(key) ? "active-surface" : "surface";
+  }
+  if (/\.rm-agent-approval-key\b/.test(selector) && selector.includes(".confirm-button") && foreground) return "page";
+  if (/\.cmt-error\b/.test(selector) && (foreground || background)) return foreground ? "page" : "red-fill";
   if (solidIntent && (foreground || background) && property !== "background-image") return foreground ? "page" : `${intentFamily}-fill${fillState}`;
   if (inverse && property === "fill" && /arrow-border/.test(selector)) return "border";
   if (inverse && property === "fill" && /arrow-fill/.test(selector)) return "text";
@@ -253,7 +328,7 @@ function roleFor(property, literal, selector, value, offset) {
     if (/\.cmt-propertyName\b/.test(selector)) role = "yellow";
     if (foreground) return disabled ? "text-disabled" : `${role}-ink`;
     if (border) return `role-${role}`;
-    return opacity < 1 ? `${role}-tint` : `role-${role}`;
+    return opacity < 1 || opaqueTints.has(key) ? `${role}-tint` : `role-${role}`;
   }
   if (border) {
     if (/rm-bullet__inner/.test(selector)) return "page";
@@ -273,11 +348,11 @@ function roleFor(property, literal, selector, value, offset) {
     if (/:hover|:focus|popover-open/.test(selector) && !/input|textarea/.test(selector)) return "hover";
     if (/^(?:\.bp3-(?:light|dark) )?(?:body|html)(?:\s*,|$)/.test(selector)
       || /roam-body-main|\.rm-topbar\s*$|#rm-canvas-container|\.rm-diagram\s*$/.test(selector)) return "page";
-    if (/input|textarea|\bpre\b|\bcode\b|rm-code-block|cm-textfield/.test(selector)) return "inset";
-    if (["#202b33", "rgb(245,248,250)", "#f5f8fa"].includes(canonical(literal))) return "page";
-    if (["#10161a", "#182026"].includes(canonical(literal))) return "inset";
+    if (/input|textarea|\bpre\b|\bcode\b|rm-code-block|cm-textfield|\.cmt-editor\b/.test(selector)) return "inset";
+    if (["#202b33", "rgb(245,248,250)", "#f5f8fa"].includes(key)) return "page";
+    if (["#10161a", "#182026"].includes(key)) return "inset";
     if (opacity < 1) return "hover";
-    return ["#ffffff", "#fff", "white", "#30404d"].includes(canonical(literal)) ? "surface-raised" : "surface";
+    return ["#ffffff", "#fff", "white", "#30404d"].includes(key) ? "surface-raised" : "surface";
   }
   throw new Error(`Unreviewed color property ${property} in ${selector}`);
 }
@@ -302,7 +377,8 @@ function gateSelector(selector) {
     else if (c === ")") parentheses--;
     else if (!brackets && !parentheses && (selector.startsWith("::", i) || /^:(before|after)(?![\w-])/.test(selector.slice(i)))) { position = i; break; }
   }
-  return `${selector.slice(0, position).trimEnd()}${OS_GATE}${selector.slice(position)}`;
+  const subject = selector.slice(0, position).trimEnd();
+  return `${subject}${OS_GATE}${selector.slice(subject.length)}`;
 }
 
 function tokenizedBody(node, report) {
@@ -329,11 +405,19 @@ function tokenizedBody(node, report) {
         report.filters++;
       } else {
         for (const token of tokens.toReversed()) {
-          const role = roleFor(property, token.literal, node.prelude, value, token.start);
+          let role;
+          if (token.reference) {
+            role = roamReferences[token.reference];
+            if (property === "color" && ["inset", "page"].includes(role)) role = "text";
+            if (property.startsWith("border")) role = "border";
+            report.variableReferences++;
+          } else {
+            role = roleFor(property, token.literal, node.prelude, value, token.start);
+            if (role) report.replacements++;
+          }
           if (!role) { report.transparent++; continue; }
           const replacement = `var(--omarchy-${role}, ${token.literal})`;
           converted = converted.slice(0, token.start) + replacement + converted.slice(token.end);
-          report.replacements++;
           report.roles[role] = (report.roles[role] ?? 0) + 1;
         }
       }
@@ -346,39 +430,66 @@ function tokenizedBody(node, report) {
 }
 
 function normalizeDark(selector) {
-  return split(selector, ",").map((part) => part.trim().replace(/^html:not\(\.bp3-light\)\s*/, "").replace(/^\.bp3-dark\s*/, "")).join(", ");
+  return selector.trim()
+    .replace(AUTO_DARK_PREFIX, "")
+    .replace(AUTO_DARK_ROOT, "$1")
+    .replace(EXPLICIT_DARK, "$1")
+    .trim();
+}
+
+function localDarkSelector(selector) {
+  if (selector.startsWith(":where(html:not(.bp3-light))")) return selector.replace(AUTO_DARK_PREFIX, `:where(${LOCAL_DARK})`);
+  if (AUTO_DARK_PREFIX.test(selector)) return selector.replace(AUTO_DARK_PREFIX, `html.bp3-dark:where(${ACTIVE})`);
+  if (AUTO_DARK_ROOT.test(selector)) return selector.replace(AUTO_DARK_ROOT, `$1:where(${LOCAL_DARK})`);
+  return `:where(${LOCAL_DARK}) ${selector}`;
 }
 
 export function tokenizeBlueprint(source) {
   const hash = createHash("sha256").update(source).digest("hex");
-  if (hash !== supportedHashes[0]) throw new Error("Blueprint source changed: review the color-role inventory and upstream hashes before packaging.");
+  if (hash !== upstreamSha256) throw new Error("Blueprint source changed: review the color-role inventory and upstream hash before packaging.");
   const nodes = parseStylesheet(source);
-  const explicitDark = nodes.filter((node) => node.prelude?.startsWith(".bp3-dark "));
-  const report = { replacements: 0, preserved: 0, transparent: 0, filters: 0, darkMedia: 0, addedDarkRules: 0, roles: {} };
-  const explicit = new Set(explicitDark.map((node) => JSON.stringify([normalizeDark(node.prelude), declarations(node.body)])));
-  function emit(list, osDark = false) {
+  const report = {
+    replacements: 0, preserved: 0, transparent: 0, filters: 0,
+    variableReferences: 0, darkMedia: 0, darkRules: 0, addedDarkRules: 0, roles: {},
+  };
+  const darkKey = (selector, body) => JSON.stringify([normalizeDark(selector), declarations(body)]);
+  const explicit = new Set();
+  for (const node of nodes) {
+    if (node.raw !== undefined || node.children) continue;
+    for (const selector of split(node.prelude, ",").map((part) => part.trim())) {
+      if (EXPLICIT_DARK.test(selector)) explicit.add(darkKey(selector, node.body));
+    }
+  }
+
+  function emit(list, localDarkRules = null) {
     return list.map((node) => {
       if (node.raw !== undefined) return node.raw;
       if (node.children) {
         const dark = node.prelude === DARK_MEDIA;
-        if (dark) {
-          report.darkMedia++;
-          for (const child of node.children) {
-            if (!child.prelude) continue;
-            const key = JSON.stringify([normalizeDark(child.prelude), declarations(child.body)]);
-            if (!explicit.has(key)) {
-              throw new Error(`OS-dark rule needs a reviewed explicit dark counterpart: ${child.prelude}`);
-            }
-          }
-        }
-        const children = emit(node.children, osDark || dark);
-        return `${node.before}${node.prelude}${node.after}{${children}}`;
+        const localRules = dark ? [] : null;
+        if (dark) report.darkMedia++;
+        const children = emit(node.children, localRules);
+        return `${node.before}${node.prelude}${node.after}{${children}}${localRules?.join("") ?? ""}`;
       }
-      const selector = osDark ? split(node.prelude, ",").map((part) => gateSelector(part.trim())).join(", ") : node.prelude;
-      return `${node.before}${selector}${node.after}{${tokenizedBody(node, report)}}`;
+      const body = tokenizedBody(node, report);
+      let selector = node.prelude;
+      if (localDarkRules) {
+        report.darkRules++;
+        const parts = split(selector, ",");
+        selector = parts.map(gateSelector).join(",");
+        // Keep auto-only rules in the same cascade position and with the same
+        // specificity when local dark mode is selected on either OS scheme.
+        const local = parts.map((part) => part.trim())
+          .filter((part) => !explicit.has(darkKey(part, node.body)))
+          .map(localDarkSelector);
+        if (local.length) {
+          report.addedDarkRules++;
+          localDarkRules.push(`\n${local.join(", ")}${node.after}{${body}}`);
+        }
+      }
+      return `${node.before}${selector}${node.after}{${body}}`;
     }).join("");
   }
   const css = emit(nodes);
-  if (report.darkMedia !== 620) throw new Error(`Expected 620 reviewed OS-dark branches, found ${report.darkMedia}`);
   return { css, report };
 }

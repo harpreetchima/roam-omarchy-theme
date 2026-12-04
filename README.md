@@ -150,6 +150,6 @@ transfer was checked against its themes at commit
 [`c239da7`](https://github.com/rcvd/RoamStudio/commit/c239da732003788cc60f939a7352d405991bc372).
 
 The fallback is built on **Blueprint** by Alexander Rink (MIT license, pinned base commit
-[`25d98fa`](https://github.com/rcvd/blueprint/commit/25d98fab28d9343acba296b96bc377c339088aa1)).
+[`fc84719`](https://github.com/rcvd/blueprint/commit/fc847194fee8ac029be34ef7edd94b7f3d394220)).
 Upstream documentation and support links are preserved in
 [docs/upstream-blueprint.md](docs/upstream-blueprint.md).
