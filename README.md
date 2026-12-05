@@ -29,25 +29,26 @@ theme you picked. Otherwise it falls back to Alexander Rink's
 **Omarchy Theme is not in Roam Depot yet.** Until it is, load it in Developer
 Mode:
 
-1. Clone this repository and run `npm run build` (or `./build.sh`; zero npm
-   dependencies). That writes `extension.js`.
-2. In Roam, open **Settings → Roam Depot**, enable **Developer Mode**, and load
-   this repository folder.
-3. On your **Omarchy Linux desktop**, run the local bridge installer once, from
-   the clone:
+1. In Roam, open **Settings → Roam Depot**, enable **Developer Mode**, click
+   **Load extension**, and enter this URL (auto-starts on every graph open, no
+   clone or build needed):
 
-   ```sh
-   scripts/install-bridge
+   ```text
+   https://harpreetchima.github.io/roam-omarchy-theme/
    ```
 
-   Or without a clone (you can also copy this command inside
-   **Settings → Extensions → Omarchy Theme**):
+   *(Alternatively, clone this repository, run `npm run build` / `./build.sh`, and
+   load the local folder.)*
+2. On your **Omarchy Linux desktop**, run the local bridge installer once (you
+   can also copy this command inside **Settings → Extensions → Omarchy Theme**):
 
    ```sh
    curl -fsSL https://raw.githubusercontent.com/harpreetchima/roam-omarchy-theme/main/scripts/install-bridge | bash
    ```
 
-Once it is published, steps 1–2 become "install **Omarchy Theme** from
+   *(Or from a local clone: `scripts/install-bridge`.)*
+
+Once it is published, step 1 becomes "install **Omarchy Theme** from
 **Roam Depot**".
 
 Roam connects automatically over loopback (`127.0.0.1:47391`) and switches
