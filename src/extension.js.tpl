@@ -153,12 +153,43 @@ let rsUiNode = null;
 let queued = false;
 const listeners = new Set();
 
+// Roam can load this extension more than once on a page: a developer copy registered
+// twice, or a Roam Depot install beside a developer copy. Two running copies each
+// remove the other's stylesheet and mirrors (found by id) and answer each other's
+// writes through their observers, an endless chain of microtasks that freezes Roam.
+// So every copy on the page joins one list and only the newest runs; when it unloads,
+// the newest copy still loaded takes over. Each copy's command and settings act on
+// the running copy.
+const COPIES_KEY = Symbol.for("roam-omarchy-theme/loaded-copies");
+const thisCopy = {
+  start,
+  stop,
+  setEnabled,
+  setPort,
+  retry: () => connectBridge({ manual: true }),
+  snapshot: getSnapshot,
+  listeners,
+};
+
+function loadedCopies() {
+  if (!Array.isArray(globalThis[COPIES_KEY])) globalThis[COPIES_KEY] = [];
+  return globalThis[COPIES_KEY];
+}
+
+function runningCopy() {
+  const copies = loadedCopies();
+  return copies[copies.length - 1] ?? thisCopy;
+}
+
 function notifyListeners() {
-  for (const listener of listeners) {
-    try {
-      listener();
-    } catch {
-      // Never let a UI listener break theme reconciliation.
+  const sets = new Set([listeners, ...loadedCopies().map((copy) => copy.listeners)]);
+  for (const set of sets) {
+    for (const listener of set) {
+      try {
+        listener();
+      } catch {
+        // Never let a UI listener break theme reconciliation.
+      }
     }
   }
 }
@@ -650,7 +681,8 @@ function queueReconcile() {
   queued = true;
   queueMicrotask(() => {
     queued = false;
-    reconcile();
+    // Stopped since: releasing again would remove the running copy's nodes by id.
+    if (active) reconcile();
   });
 }
 
@@ -803,8 +835,8 @@ function createSettingsPanel(extensionAPI) {
           description: "Device-local setting; never synced to your graph.",
           action: {
             type: "button",
-            content: enabled ? "Pause on this device" : "Resume on this device",
-            onClick: () => setEnabled(!enabled),
+            content: runningCopy().snapshot().enabled ? "Pause on this device" : "Resume on this device",
+            onClick: () => runningCopy().setEnabled(!runningCopy().snapshot().enabled),
           },
         },
       ],
@@ -815,9 +847,9 @@ function createSettingsPanel(extensionAPI) {
   const h = React.createElement;
 
   function useSnapshot() {
-    const [snap, setSnap] = React.useState(getSnapshot);
+    const [snap, setSnap] = React.useState(() => runningCopy().snapshot());
     React.useEffect(() => {
-      const update = () => setSnap(getSnapshot());
+      const update = () => setSnap(runningCopy().snapshot());
       listeners.add(update);
       update();
       return () => listeners.delete(update);
@@ -844,12 +876,12 @@ function createSettingsPanel(extensionAPI) {
         ? h(BP.Switch, {
             checked: snap.enabled,
             style: { marginBottom: 0 },
-            onChange: (evt) => setEnabled(evt.target.checked),
+            onChange: (evt) => runningCopy().setEnabled(evt.target.checked),
           })
         : h("input", {
             type: "checkbox",
             checked: snap.enabled,
-            onChange: (evt) => setEnabled(evt.target.checked),
+            onChange: (evt) => runningCopy().setEnabled(evt.target.checked),
           })
       : null;
 
@@ -863,9 +895,9 @@ function createSettingsPanel(extensionAPI) {
               minimal: true,
               icon: "refresh",
               text: "Retry",
-              onClick: () => connectBridge({ manual: true }),
+              onClick: () => runningCopy().retry(),
             })
-          : h("button", { type: "button", onClick: () => connectBridge({ manual: true }) }, "Retry")
+          : h("button", { type: "button", onClick: () => runningCopy().retry() }, "Retry")
         : null;
 
     return h(
@@ -981,7 +1013,7 @@ function createSettingsPanel(extensionAPI) {
     const parsed = parsePort(draft);
     const dirty = parsed !== null && parsed !== snap.port;
     const apply = () => {
-      if (parsed !== null) setPort(parsed);
+      if (parsed !== null) runningCopy().setPort(parsed);
     };
 
     const applyBtn = BP?.Button
@@ -1035,13 +1067,19 @@ function createSettingsPanel(extensionAPI) {
   });
 }
 
-function onload({ extensionAPI } = {}) {
-  active = true;
+function readDeviceState() {
   supportedPlatform = isLinuxDesktop();
   enabled = readEnabled();
   port = readPort();
   palette = supportedPlatform ? readCachedPalette() : null;
   reconnectAttempt = 0;
+}
+
+// Runs this copy. Device state is read again: a copy taking over from another picks
+// up the settings and palette that copy left in localStorage.
+function start() {
+  readDeviceState();
+  active = true;
 
   // Observers exist only where the extension can ever act (inert elsewhere).
   if (supportedPlatform && typeof globalThis.MutationObserver === "function") {
@@ -1053,15 +1091,6 @@ function onload({ extensionAPI } = {}) {
       if (records.some(isRelevantHeadRecord)) queueReconcile();
     });
   }
-
-  if (extensionAPI?.ui?.commandPalette?.addCommand) {
-    extensionAPI.ui.commandPalette.addCommand({
-      label: COMMAND_LABEL,
-      callback: () => setEnabled(!enabled),
-    });
-  }
-
-  createSettingsPanel(extensionAPI);
 
   if (!supportedPlatform) {
     bridgeStatus = "inactive";
@@ -1079,14 +1108,48 @@ function onload({ extensionAPI } = {}) {
   }
 }
 
-function onunload() {
+// Undoes everything this copy did to the page and stops its observers and bridge.
+function stop() {
   active = false;
   queued = false;
   disconnectBridge();
   releaseAll();
   rootObserver = null;
   headObserver = null;
+}
+
+function onload({ extensionAPI } = {}) {
+  readDeviceState();
+
+  if (extensionAPI?.ui?.commandPalette?.addCommand) {
+    extensionAPI.ui.commandPalette.addCommand({
+      label: COMMAND_LABEL,
+      callback: () => runningCopy().setEnabled(!runningCopy().snapshot().enabled),
+    });
+  }
+
+  createSettingsPanel(extensionAPI);
+
+  const copies = loadedCopies();
+  const previous = copies[copies.length - 1];
+  if (previous) {
+    console.warn("Roam Omarchy Theme: another copy of this extension is loaded; only the newest one runs.");
+    previous.stop();
+  }
+  copies.push(thisCopy);
+  start();
+}
+
+function onunload() {
+  const copies = loadedCopies();
+  const index = copies.indexOf(thisCopy);
+  if (index >= 0) copies.splice(index, 1);
   listeners.clear();
+  // A copy that is not running has nothing on the page, and releasing again would
+  // remove the running copy's nodes, which share its ids.
+  if (!active) return;
+  stop();
+  copies[copies.length - 1]?.start();
 }
 
 export default {
