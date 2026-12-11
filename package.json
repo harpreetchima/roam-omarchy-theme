@@ -1,6 +1,6 @@
 {
   "name": "roam-omarchy-theme",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Device-local Omarchy desktop palettes for Roam Research: recolors Roam Studio, or falls back to Blueprint",
   "license": "MIT",
   "scripts": {

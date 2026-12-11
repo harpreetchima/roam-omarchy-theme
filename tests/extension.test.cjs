@@ -10,6 +10,8 @@ const MIRROR_ID = "roam-omarchy-theme-roamstudio";
 const OLD_SETTINGS_MIRROR_ID = "roam-omarchy-theme-roamstudio-settings";
 const UI_ID = "roam-omarchy-theme-roamstudio-ui";
 const FALLBACK_ID = "roam-omarchy-theme-css";
+// The page-wide list of loaded copies (see the template's single-running-copy guard).
+const COPIES_KEY = Symbol.for("roam-omarchy-theme/loaded-copies");
 
 // Synthetic Roam Studio–shaped stylesheets (not Roam Studio's own CSS): root
 // tokens with light-dark(), an option class, body text, a !important link, an
@@ -57,6 +59,8 @@ const DARK = { version: 1, mode: "dark", colors: { background: "#222222", foregr
 const LIGHT = { version: 1, mode: "light", colors: { background: "#eff1f5", foreground: "#4c4f69" } };
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
+// Far more observer deliveries than any real sequence in these tests needs.
+const RUNAWAY_DELIVERIES = 2000;
 
 /**
  * A small DOM that follows the parts of the CSSOM and MutationObserver specs the
@@ -76,7 +80,9 @@ function createFakeEnv({
   const classes = new Set(initialClasses);
   const styles = new Map();
   const observers = [];
-  const observerLog = { created: 0 };
+  // Observer callbacks delivered, and whether they passed RUNAWAY_DELIVERIES: observers
+  // answering each other's writes forever would otherwise hang the test.
+  const observerLog = { created: 0, deliveries: 0, runaway: false };
   const counters = { lookups: 0 };
   let doc;
 
@@ -372,7 +378,12 @@ function createFakeEnv({
       queueMicrotask(() => {
         this.scheduled = false;
         const records = this.queue.splice(0);
-        if (records.length) this.callback(records, this);
+        if (!records.length) return;
+        if (++observerLog.deliveries > RUNAWAY_DELIVERIES) {
+          observerLog.runaway = true;
+          return;
+        }
+        this.callback(records, this);
       });
     }
   }
@@ -478,7 +489,10 @@ function installGlobals(env, { react = false } = {}) {
     navigator: descriptor("navigator"),
     roamAlphaAPI: globalThis.roamAlphaAPI,
     React: globalThis.React,
+    copies: globalThis[COPIES_KEY],
   };
+  // Each test starts on a page with no copy loaded.
+  delete globalThis[COPIES_KEY];
   globalThis.document = env.doc;
   Object.defineProperty(globalThis, "localStorage", { value: env.localStorage, configurable: true, writable: true });
   globalThis.EventSource = env.FakeEventSource;
@@ -495,6 +509,7 @@ function installGlobals(env, { react = false } = {}) {
     if (prev.navigator) Object.defineProperty(globalThis, "navigator", prev.navigator);
     globalThis.roamAlphaAPI = prev.roamAlphaAPI;
     globalThis.React = prev.React;
+    globalThis[COPIES_KEY] = prev.copies;
   };
 }
 
@@ -1275,6 +1290,108 @@ test("The clipboard feedback timer is cleared when the settings panel unmounts",
     });
   } finally {
     timers.restore();
+  }
+});
+
+// Roam can load the extension twice on one page: a developer copy registered twice, or
+// a Roam Depot install beside a developer copy. Each copy is its own module, as here.
+async function loadTwoCopies() {
+  const first = await loadFreshExtensionModule();
+  const second = await loadFreshExtensionModule();
+  return { first, second, cleanup: () => { first.cleanup(); second.cleanup(); } };
+}
+
+const settle = async () => { for (let i = 0; i < 5; i++) await flush(); };
+const openSources = (env) => env.eventSources.filter((source) => !source.closed);
+
+test("Two copies on one page never fight: only the newest runs, and either copy's controls act on it", async () => {
+  const env = createFakeEnv();
+  const restore = installGlobals(env, { react: true });
+  const warned = captureWarnings();
+  const copies = await loadTwoCopies();
+  try {
+    const a = loadWithApi(copies.first.mod);
+    const b = loadWithApi(copies.second.mod);
+    // The bridge broadcasts to every open connection.
+    for (const source of openSources(env)) source.emit("palette", JSON.stringify(DARK));
+    await settle();
+    assert.equal(env.observerLog.runaway, false, "the copies' observers settle instead of answering each other forever");
+
+    // The newer copy took over; the first closed its bridge connection and wrote nothing.
+    assert.equal(openSources(env).length, 1);
+    assert.equal(env.eventSources[0].closed, true);
+    assert.deepEqual(env.ids().filter((id) => id === FALLBACK_ID), [FALLBACK_ID]);
+    assert.equal(env.attrs.get("data-omarchy-mode"), "dark");
+    assert.equal(env.blueprintStyle.disabled, true);
+    assert.equal(warned.warnings.length, 1, "a second copy is reported once");
+
+    // Both settings panels show the running copy, and the idle copy's command drives it.
+    assert.equal(a.status(), "Connected · dark · Blueprint");
+    assert.equal(b.status(), "Connected · dark · Blueprint");
+    a.commands[0].callback();
+    assert.equal(env.doc.getElementById(FALLBACK_ID), null);
+    assert.equal(b.status(), "Paused on this device");
+    a.commands[0].callback();
+    assert.ok(env.doc.getElementById(FALLBACK_ID), "resumes on the cached palette");
+    assert.equal(openSources(env).length, 1);
+    await settle();
+    assert.equal(env.observerLog.runaway, false);
+
+    // Unloading the idle copy leaves the running copy's theme alone.
+    copies.first.mod.onunload();
+    await settle();
+    assert.deepEqual(env.ids().filter((id) => id === FALLBACK_ID), [FALLBACK_ID]);
+    assert.equal(env.attrs.get("data-omarchy-active"), "true");
+    assert.equal(env.blueprintStyle.disabled, true);
+    assert.equal(openSources(env).length, 1);
+
+    copies.second.mod.onunload();
+    assert.deepEqual(env.ids(), ["blueprint-css"]);
+    assert.equal(env.attrs.size, 0);
+    assert.equal(env.styles.size, 0);
+    assert.equal(env.blueprintStyle.disabled, false);
+    assert.equal(openSources(env).length, 0);
+    assert.ok(env.observers.every((o) => o.targets.length === 0));
+  } finally {
+    warned.restore();
+    restore();
+    copies.cleanup();
+  }
+});
+
+test("When the running copy unloads, the newest copy still loaded takes over where it left off", async () => {
+  const env = createFakeEnv();
+  const restore = installGlobals(env, { react: true });
+  const warned = captureWarnings();
+  const copies = await loadTwoCopies();
+  try {
+    const a = loadWithApi(copies.first.mod);
+    loadWithApi(copies.second.mod);
+    openSources(env).at(-1).emit("palette", JSON.stringify(DARK));
+    await settle();
+
+    copies.second.mod.onunload();
+    // The first copy resumes at once on the palette the second one cached, and reconnects.
+    assert.deepEqual(env.ids().filter((id) => id === FALLBACK_ID), [FALLBACK_ID]);
+    assert.equal(env.attrs.get("data-omarchy-mode"), "dark");
+    assert.equal(env.blueprintStyle.disabled, true);
+    assert.equal(openSources(env).length, 1);
+    assert.equal(a.status(), "Connecting…");
+    openSources(env)[0].emit("palette", JSON.stringify(LIGHT));
+    assert.equal(env.attrs.get("data-omarchy-mode"), "light");
+    assert.equal(a.status(), "Connected · light · Blueprint");
+    await settle();
+    assert.equal(env.observerLog.runaway, false);
+
+    copies.first.mod.onunload();
+    assert.deepEqual(env.ids(), ["blueprint-css"]);
+    assert.equal(env.attrs.size, 0);
+    assert.equal(env.blueprintStyle.disabled, false);
+    assert.equal(openSources(env).length, 0);
+  } finally {
+    warned.restore();
+    restore();
+    copies.cleanup();
   }
 });
 
