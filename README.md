@@ -6,6 +6,8 @@ palette in [Roam Research](https://roamresearch.com). If you use
 theme you picked. Otherwise it falls back to Alexander Rink's
 [Blueprint](https://github.com/rcvd/blueprint) layout and component styling.
 
+https://github.com/user-attachments/assets/239730a4-03db-4788-bc81-c24a7384625c
+
 - **Device-local only:** Active exclusively on your Omarchy Linux desktop. On
   macOS, Windows, iOS, or Android, this extension stays completely inert and
   injects no CSS — it never writes colors or settings to your Roam graph.
