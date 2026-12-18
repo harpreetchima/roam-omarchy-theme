@@ -1395,31 +1395,40 @@ test("When the running copy unloads, the newest copy still loaded takes over whe
   }
 });
 
-test("Bridge install commands follow the pinned release ref", async () => {
-  const commandsFor = async (releaseRef) => {
-    let values = [];
-    await withExtension(
-      {},
-      async (env, mod) => {
-        const { component } = loadWithApi(mod);
-        values = findAll(mount(component("omarchy-bridge-setup")).tree, (n) => n.type === "input").map((n) => n.props.value);
-      },
-      { releaseRef },
-    );
-    return values;
-  };
-  assert.deepEqual(await commandsFor(undefined), [
-    "curl -fsSL https://raw.githubusercontent.com/harpreetchima/roam-omarchy-theme/main/scripts/install-bridge | bash",
-  ]);
-  assert.deepEqual(await commandsFor("v1.2.3"), [
-    "curl -fsSL https://raw.githubusercontent.com/harpreetchima/roam-omarchy-theme/v1.2.3/scripts/install-bridge | ROAM_OMARCHY_REF=v1.2.3 bash",
-  ]);
-  const { renderExtension, validateReleaseRef } = await import(pathToFileURL(path.join(ROOT, "scripts", "render.mjs")).href);
-  for (const bad of ["", "v1 2", "a;b", "$(x)", "../x", "-x", "a//b", "a/"]) {
-    assert.throws(() => validateReleaseRef(bad), /Invalid release ref/, bad);
+test("Settings and README pin the installer, Python download and uninstaller to one commit", async () => {
+  const { config: { releaseRef: pin } } = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
+  assert.match(pin, /^[0-9a-f]{40}$/);
+  const readme = fs.readFileSync(path.join(ROOT, "README.md"), "utf8");
+  for (const releaseRef of [undefined, "a".repeat(40)]) {
+    const sha = releaseRef ?? pin;
+    const base = `https://raw.githubusercontent.com/harpreetchima/roam-omarchy-theme/${sha}/scripts`;
+    const install = `curl -fsSL ${base}/install-bridge | ROAM_OMARCHY_REF=${sha} bash`;
+    const uninstall = `curl -fsSL ${base}/uninstall-bridge | bash`;
+    if (!releaseRef) {
+      assert.ok(readme.includes(install));
+      assert.ok(readme.includes(uninstall));
+      assert.doesNotMatch(readme, /\/main\/scripts\//);
+    }
+    await withExtension({}, async (env, mod) => {
+      const { component, panels, commands } = loadWithApi(mod);
+      assert.equal(panels[0].tabTitle, "Omarchy Theme Sync");
+      assert.equal(commands[0].label, "Omarchy Theme Sync: Toggle on this device");
+      const { tree, unmount } = mount(component("omarchy-bridge-setup"));
+      assert.equal(findAll(tree, (n) => n.type === "input")[0].props.value, install);
+      const copied = [];
+      const oldClipboard = navigator.clipboard;
+      try {
+        navigator.clipboard = { writeText: async (text) => copied.push(text) };
+        findAll(tree, (n) => n.type === "button" && textOf(n) === "Copy uninstall command")[0].props.onClick();
+        assert.deepEqual(copied, [uninstall]);
+      } finally {
+        navigator.clipboard = oldClipboard;
+        unmount();
+      }
+    }, { releaseRef });
   }
-  const template = fs.readFileSync(path.join(ROOT, "src", "extension.js.tpl"), "utf8");
-  assert.throws(() => renderExtension(template, { themeCss: "", roamStudioSource: "", releaseRef: "x y" }), /Invalid release ref/);
-  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
-  assert.equal(pkg.config.releaseRef, "main");
+  const { validateReleaseRef } = await import(pathToFileURL(path.join(ROOT, "scripts", "render.mjs")).href);
+  for (const bad of [undefined, "", "main", "v1.2.3", pin.slice(0, 10), "z".repeat(40), pin + " ", "a;b", "$(x)"]) {
+    assert.throws(() => validateReleaseRef(bad), /Invalid release ref/);
+  }
 });

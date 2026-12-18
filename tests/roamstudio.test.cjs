@@ -198,8 +198,7 @@ test("the build inlines the module as a private namespace and fills every placeh
   assert.equal(out.includes(CSS_PLACEHOLDER), false);
   assert.equal(out.includes(ROAMSTUDIO_PLACEHOLDER), false);
   assert.equal(out.includes(REF_PLACEHOLDER), false);
-  assert.ok(out.includes('const RELEASE_REF = "main";'));
-  assert.ok(renderExtension(template, { themeCss: "", roamStudioSource: source, releaseRef: "v2.0.1" }).includes('const RELEASE_REF = "v2.0.1";'));
+  assert.match(out, /const RELEASE_REF = "[0-9a-f]{40}";/);
   assert.ok(out.includes(JSON.stringify("a { b: '$&' }")));
   assert.throws(() => renderExtension("no placeholders", { themeCss: "", roamStudioSource: source }));
 });
