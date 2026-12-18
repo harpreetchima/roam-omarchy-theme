@@ -1,13 +1,13 @@
 {
   "name": "roam-omarchy-theme",
   "version": "1.0.1",
-  "description": "Device-local Omarchy desktop palettes for Roam Research: recolors Roam Studio, or falls back to Blueprint",
+  "description": "Omarchy Theme Sync brings your desktop palette to Roam Studio or the bundled Blueprint theme on Linux.",
   "license": "MIT",
   "scripts": {
     "build": "node scripts/build.mjs",
     "test": "node --test tests/blueprint.test.mjs tests/extension.test.cjs tests/roamstudio.test.cjs && /usr/bin/python3 -m unittest discover -s tests -p 'test_*.py'"
   },
   "config": {
-    "releaseRef": "main"
+    "releaseRef": "40db10aaa14533d8d4c0ace84eec1c559bdfeecc"
   }
 }

@@ -156,9 +156,11 @@ class TestInstallBridgeRef(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return next(line for line in result.stdout.splitlines() if "Download" in line)
 
-    def test_defaults_to_main(self):
+    def test_defaults_to_pinned_bridge(self):
         line = self.download_line(self.dry_run())
-        self.assertIn("roam-omarchy-theme/main/scripts/omarchy-bridge.py (ref main)", line)
+        pin = json.loads((ROOT / "package.json").read_text())["config"]["releaseRef"]
+        self.assertRegex(pin, r"^[0-9a-f]{40}$")
+        self.assertIn(f"roam-omarchy-theme/{pin}/scripts/omarchy-bridge.py (ref {pin})", line)
 
     def test_ref_from_environment_and_flag(self):
         line = self.download_line(self.dry_run(env={"ROAM_OMARCHY_REF": "v1.2.3"}))

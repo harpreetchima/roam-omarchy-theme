@@ -1,21 +1,20 @@
 // Renders src/extension.js.tpl into a single self-contained extension.js.
 // Shared by scripts/build.mjs and the tests so both exercise the same output.
 
+import { readFileSync } from "node:fs";
+
 export const CSS_PLACEHOLDER = '/*__OMARCHY_THEME_CSS__*/ ""';
 export const ROAMSTUDIO_PLACEHOLDER = "/*__OMARCHY_ROAMSTUDIO__*/ null";
-export const REF_PLACEHOLDER = '/*__OMARCHY_RELEASE_REF__*/ "main"';
-export const DEFAULT_RELEASE_REF = "main";
+export const REF_PLACEHOLDER = '/*__OMARCHY_RELEASE_REF__*/ null';
+const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+export const DEFAULT_RELEASE_REF = validateReleaseRef(pkg.config?.releaseRef);
 
-/**
- * A git branch, tag or commit to fetch the bridge scripts from: safe to embed in a
- * raw.githubusercontent.com URL and a shell command (no spaces, quotes or `..`).
- */
+// The extension hands users a shell command. Never embed a moving branch or tag.
 export function validateReleaseRef(ref) {
-  const value = String(ref ?? "");
-  if (!/^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/.test(value) || value.includes("..") || value.includes("//") || value.endsWith("/")) {
-    throw new Error(`Invalid release ref ${JSON.stringify(value)} (expected a branch, tag or commit, e.g. v1.0.0)`);
+  if (typeof ref !== "string" || !/^[0-9a-f]{40}$/.test(ref)) {
+    throw new Error("Invalid release ref: expected a full lowercase git commit SHA");
   }
-  return value;
+  return ref;
 }
 
 /**
