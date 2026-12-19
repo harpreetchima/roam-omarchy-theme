@@ -17,22 +17,42 @@ for arg in "$@"; do
 done
 
 LIB_DIR="$HOME/.local/lib/roam-omarchy-theme"
-UNIT_DST="$HOME/.config/systemd/user/roam-omarchy-bridge.service"
+SERVICE=roam-omarchy-bridge.service
+UNIT_DST="$HOME/.config/systemd/user/$SERVICE"
+WANTS="$HOME/.config/systemd/user/default.target.wants/$SERVICE"
 HOOK_DST="$HOME/.config/omarchy/hooks/theme-set.d/20-roam-omarchy-bridge"
 OLD_HOOK="$HOME/.config/omarchy/hooks/theme-set.d/20-roam-omarchy-desktop"
+FILES=("$UNIT_DST" "$HOOK_DST" "$OLD_HOOK" "$LIB_DIR/omarchy-bridge.py")
+if [[ -L $WANTS && $(realpath -m -- "$WANTS") == "$(realpath -m -- "$UNIT_DST")" ]]; then
+  FILES+=("$WANTS")
+fi
 
 if (( DRY_RUN )); then
   echo "Dry run uninstall plan:"
-  echo "  1. Stop & disable roam-omarchy-bridge.service"
-  for target in "$UNIT_DST" "$HOOK_DST" "$OLD_HOOK" "$LIB_DIR/omarchy-bridge.py"; do
-    [[ -e $target ]] && echo "  remove $target"
+  echo "  1. Stop & disable $SERVICE"
+  for target in "${FILES[@]}"; do
+    [[ -e $target || -L $target ]] && echo "  remove $target"
   done
   exit 0
 fi
 
-systemctl --user disable --now roam-omarchy-bridge.service >/dev/null 2>&1 || true
-rm -f -- "$UNIT_DST" "$HOOK_DST" "$OLD_HOOK" "$LIB_DIR/omarchy-bridge.py"
+# Keep the unit and executable available for a retry if the user manager cannot
+# stop the service. A previous partial uninstall may have deleted both files
+# while the already-loaded process was still running.
+if [[ -f $UNIT_DST ]]; then
+  if ! systemctl --user disable --now "$SERVICE"; then
+    echo "Could not disable and stop $SERVICE. Check systemctl --user status $SERVICE and retry." >&2
+    exit 1
+  fi
+else
+  state=$(systemctl --user show --property=ActiveState --value "$SERVICE")
+  if [[ $state != inactive && $state != failed ]]; then
+    systemctl --user stop "$SERVICE"
+  fi
+fi
+
+rm -f -- "${FILES[@]}"
 rmdir "$LIB_DIR" 2>/dev/null || true
-systemctl --user daemon-reload >/dev/null 2>&1 || true
+systemctl --user daemon-reload
 
 echo "Removed roam-omarchy-bridge service, Omarchy hook, and bridge script."
