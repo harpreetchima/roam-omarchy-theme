@@ -1,5 +1,7 @@
 # Omarchy Theme Sync
 
+[Version 0.10.0 · Changelog](https://github.com/harpreetchima/roam-omarchy-theme/blob/main/CHANGELOG.md)
+
 Change your [Omarchy](https://github.com/omacom/omarchy) desktop theme and
 [Roam Research](https://roamresearch.com) follows. Text, links, highlights,
 backgrounds and light or dark mode update together, without a reload.
