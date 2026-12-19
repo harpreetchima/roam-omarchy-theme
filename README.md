@@ -3,39 +3,54 @@
 Change your [Omarchy](https://github.com/omacom/omarchy) desktop theme and
 [Roam Research](https://roamresearch.com) follows. Text, links, highlights,
 backgrounds and light or dark mode update together, without a reload.
-The palette stays on this Linux desktop. Your other devices keep their own look.
+Your other devices keep their own look.
+
+**Requires Omarchy Linux and a separate, persistent local service.**
+Roam Depot installs only the extension. You run a terminal command once per
+Linux user to install the bridge. It starts at login and **keeps running
+when Roam is closed or the extension is paused or uninstalled**.
+[Remove the bridge separately](#uninstall) when you no longer need it.
+
+## Demo
+
+[Watch the 20-second demo on GitHub](https://github.com/harpreetchima/roam-omarchy-theme#demo)
+to see a desktop theme change in Blueprint and Roam Studio.
 
 https://github.com/user-attachments/assets/239730a4-03db-4788-bc81-c24a7384625c
 
-**Requires a persistent local service on Omarchy Linux.** You install it
-separately, once per Linux user. The installer enables and starts
-`roam-omarchy-bridge.service` under your user account and registers an Omarchy
-theme change hook. The service starts automatically at login and **keeps
-running when Roam is closed, paused or uninstalled**. [Remove the bridge
-separately](#uninstall) when you no longer want it.
-
 ## Choose your layout
 
-- **With [Roam Studio](https://github.com/rcvd/RoamStudio)**, keep the theme
-  you picked, including its fonts, spacing, icons and modules. Omarchy supplies
-  the colors and controls light and dark mode. Roam Studio's mode switch
-  stays hidden while sync is on.
+- **With [Roam Studio](https://github.com/rcvd/RoamStudio)**, keep your
+  chosen theme, fonts, spacing, icons and modules. Omarchy supplies the
+  colors and controls light and dark mode. Roam Studio's mode switch stays
+  hidden while sync is on.
 - **Without Roam Studio**, the extension uses a bundled copy of Alexander
-  Rink's [Blueprint](https://github.com/rcvd/blueprint). No separate theme
-  installation is needed.
+  Rink's [Blueprint](https://github.com/rcvd/blueprint). You don't need to
+  install a theme.
 
-Enable or disable Roam Studio to switch layouts live. If you already use
-standalone Blueprint, you can leave it installed for other devices. Sync
-temporarily disables its stylesheet on this desktop and restores it when
-you pause or unload the extension.
+You can switch Roam Studio themes or turn Roam Studio on and off while sync
+is running. If you already have standalone Blueprint, sync temporarily
+disables its stylesheet and restores it when you pause or unload sync.
 
 ## Install
 
-### 1. Install the bridge on your Linux desktop
+### 1. Add the extension to your graph
 
-The bridge uses Python 3, systemd and the Omarchy CLI. It needs no root
-privileges. The command below downloads and runs a shell script. You can
-inspect the [installer](https://github.com/harpreetchima/roam-omarchy-theme/blob/0bc33ae84212aafb2b262bb880c1e53ad27a399c/scripts/install-bridge)
+In **Roam Depot**, search for **Omarchy Theme Sync** and click **Install**.
+If you already installed it, go straight to step 2. Repeat this step for
+each graph where you want sync.
+
+If the listing isn't available yet, see [Testing in Developer Mode](#testing-in-developer-mode).
+Remove any Developer Mode copy before switching to the Depot version.
+
+### 2. Install the bridge once on your Linux desktop
+
+The bridge needs Python 3, systemd and an Omarchy CLI that supports
+`omarchy theme color --all` and `omarchy hook install`. No root privileges
+are needed. If you already have a working bridge, skip to step 3.
+
+The command below downloads and runs a shell script. You can review the
+[installer](https://github.com/harpreetchima/roam-omarchy-theme/blob/0bc33ae84212aafb2b262bb880c1e53ad27a399c/scripts/install-bridge)
 and [Python bridge](https://github.com/harpreetchima/roam-omarchy-theme/blob/0bc33ae84212aafb2b262bb880c1e53ad27a399c/scripts/omarchy-bridge.py)
 at the pinned commit before running it in your terminal.
 
@@ -43,61 +58,57 @@ at the pinned commit before running it in your terminal.
 curl -fsSL https://raw.githubusercontent.com/harpreetchima/roam-omarchy-theme/0bc33ae84212aafb2b262bb880c1e53ad27a399c/scripts/install-bridge | ROAM_OMARCHY_REF=0bc33ae84212aafb2b262bb880c1e53ad27a399c bash
 ```
 
-From a local checkout, run `scripts/install-bridge --dry-run` to preview the
-changes, then `scripts/install-bridge` to use the files in that checkout.
-
-The installer places three files in your home directory.
+The installer starts and enables a systemd user service and registers an
+Omarchy theme change hook. It installs these files in your home directory.
 
 | File | Purpose |
 | --- | --- |
-| `~/.local/lib/roam-omarchy-theme/omarchy-bridge.py` | Reads your current desktop palette |
+| `~/.local/lib/roam-omarchy-theme/omarchy-bridge.py` | Reads the desktop palette |
 | `~/.config/systemd/user/roam-omarchy-bridge.service` | Starts and supervises the bridge |
-| `~/.config/omarchy/hooks/theme-set.d/20-roam-omarchy-bridge` | Tells the bridge when you change themes |
+| `~/.config/omarchy/hooks/theme-set.d/20-roam-omarchy-bridge` | Signals the bridge when you change themes |
 
-### 2. Load the extension in Roam
+### 3. Check the connection
 
-Omarchy Theme Sync is currently available for testing in Developer Mode.
-In **Settings → Roam Depot**, enable **Developer Mode**, click **Load extension**
-and enter the following URL.
-
-```text
-https://harpreetchima.github.io/roam-omarchy-theme/
-```
-
-Open **Settings → Extensions → Omarchy Theme Sync**. Look for **Connected**
-with the current mode and layout. Pick a different theme in the Omarchy menu
-to see Roam update. The extension works in Roam Desktop and in the browser.
+Open **Settings → Extensions → Omarchy Theme Sync** in Roam Desktop or your
+browser. Click **Retry** if needed. **Connected** shows the current mode and
+layout. Pick a different theme in the Omarchy menu to see Roam update.
 
 ## Controls and troubleshooting
 
 - To pause or resume, run **Omarchy Theme Sync: Toggle on this device** in
   the command palette (`Ctrl-P`). Pausing restores Roam's previous appearance
   and closes the connection. The service stays installed.
-- If the bridge is disconnected, run `systemctl --user status roam-omarchy-bridge.service`
-  and click **Retry** in the extension settings. Roam can keep using the last
-  palette cached on this device while the bridge is offline.
+- **Bridge not running** means Roam couldn't connect. Check
+  `systemctl --user status roam-omarchy-bridge.service` and click **Retry**.
+  Roam can keep using the last palette cached on this device while offline.
+- **Omarchy palette unavailable** means the bridge couldn't read a valid
+  palette. Check that `omarchy theme color --all` prints the mode and colors.
 - The default port is `47391`. To change it, run the local installer with
   `--port <number>` and enter the same number in the extension settings.
 
 ## Uninstall
 
-1. **Clear saved data before removing the extension.** Open **Settings →
-   Extensions → Omarchy Theme Sync** and click **Clear local data**. This
-   pauses sync in open tabs and forgets the cached palette, port and on/off
-   setting for all graphs in this browser profile. Repeat in Roam Desktop
-   and in each browser profile where you used sync. If you want the terminal
-   command handy, click **Copy uninstall command**.
-2. **Remove Omarchy Theme Sync from Roam** before reloading. Remove each
-   Developer Mode copy under **Settings → Roam Depot → Developer Extensions**.
-   Unloading restores your previous theme and closes the connection. Roam
-   uses the same unload step for updates and reloads, so it keeps your
-   preferences unless you clear them first. Reloading an installed copy
-   starts sync again with the defaults after a reset.
-3. **Remove the Linux bridge separately** once no other graph needs it.
-   On each Linux desktop where you installed it, run the
+**Removing sync from just one graph?** Uninstall it in that graph's Roam
+Depot settings. Keep the bridge and saved preferences for your other graphs.
+
+For a complete uninstall, follow these steps in order.
+
+1. **Clear local data.** In **Settings → Extensions → Omarchy Theme Sync**,
+   click **Clear local data**. This pauses sync in open tabs and forgets
+   the palette, port and on/off setting across graphs in this browser
+   profile. Repeat in Roam Desktop and any other browser profiles you used.
+   Click **Copy uninstall command** for step 3.
+2. **Uninstall the extension before reloading.** Open **Settings → Roam Depot**
+   and uninstall Omarchy Theme Sync from each graph. Remove any test copies
+   under **Developer Extensions**. Unloading restores your previous theme
+   and closes the connection. Updates and reloads normally preserve your
+   preferences. Reloading a copy after clearing its data restarts sync
+   with the defaults.
+3. **Remove the bridge.** Run the command below in a terminal on each
+   Linux desktop where you installed it. The
    [uninstaller](https://github.com/harpreetchima/roam-omarchy-theme/blob/0bc33ae84212aafb2b262bb880c1e53ad27a399c/scripts/uninstall-bridge)
-   below, or run `scripts/uninstall-bridge` from a local checkout. It stops
-   and disables the user service and removes the service file, hook and bridge.
+   stops and disables the service and removes the service file, hook and
+   bridge script.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/harpreetchima/roam-omarchy-theme/0bc33ae84212aafb2b262bb880c1e53ad27a399c/scripts/uninstall-bridge | bash
@@ -105,10 +116,14 @@ curl -fsSL https://raw.githubusercontent.com/harpreetchima/roam-omarchy-theme/0b
 
 If the uninstaller reports a systemd error, check
 `systemctl --user status roam-omarchy-bridge.service`, resolve the error
-and run the uninstaller again. A successful removal leaves no active bridge
-service. You can safely repeat the command.
+and run the uninstaller again. You can safely repeat the command.
 
 ## What crosses the connection
+
+On Linux desktops, the enabled extension tries to connect to
+`http://127.0.0.1:47391/events` when a graph loads, using your chosen port
+if you changed it. If the bridge is absent, it retries up to five times.
+On macOS, Windows, iOS and Android it makes no connection or style changes.
 
 The bridge listens only on `127.0.0.1`. It runs `omarchy theme color --all`
 at startup and refreshes when the theme hook sends `SIGUSR1`. Browser access
@@ -117,31 +132,38 @@ subdomains. Local programs can also read the palette.
 
 Roam receives the mode and up to 26 named hex colors through an event stream.
 Both sides validate the palette. The bridge never receives graph content or
-delivers JavaScript or CSS. Preferences and the last valid palette stay in
-local browser storage.
+delivers JavaScript or CSS. The extension stores the last valid palette,
+port and on/off setting in local browser or desktop app storage. It makes
+no edits to your graph or `roam/css`.
 
-## Development
+## Testing in Developer Mode
 
-Run `npm run build` or `./build.sh` to generate `extension.js` without npm
-dependencies. Load the repository folder in Developer Mode for local testing.
-Run `npm test` for offline extension and bridge tests.
+For a test build, enable **Developer Mode** in **Settings → Roam Depot**,
+click **Load extension** and enter the following URL.
 
-When releasing a new bridge, publish its source first. Set `config.releaseRef`
-in `package.json`, the installer default and the links and commands here to
-the same full commit SHA. A one-off build accepts `ROAM_OMARCHY_REF` with
-a full SHA. The install command passes that SHA through to the Python download.
+```text
+https://harpreetchima.github.io/roam-omarchy-theme/
+```
 
-See [design notes](docs/design.md) for palette mapping, contrast checks
-and how Roam Studio and Blueprint styles are restored.
+To build locally, run `./build.sh` to generate `extension.js` without npm
+dependencies. Load the repository folder in Developer Mode. Run `npm test`
+for offline extension and bridge tests.
+
+From a local checkout, preview the bridge changes with
+`scripts/install-bridge --dry-run` or `scripts/uninstall-bridge --dry-run`.
+Omit `--dry-run` to apply the changes using the files in that checkout.
+
+See the [design notes](https://github.com/harpreetchima/roam-omarchy-theme/blob/main/docs/design.md)
+for palette mapping, contrast checks and how styles are restored.
+[Report an issue](https://github.com/harpreetchima/roam-omarchy-theme/issues)
+with your Omarchy version, Roam client, layout and connection status.
 
 ## Credits
 
-Roam Studio mode recolors [**Roam Studio**](https://github.com/rcvd/RoamStudio)
-(MIT license) at runtime. No Roam Studio code or CSS is bundled here, and the
-transfer was checked against its themes at commit
-[`c239da7`](https://github.com/rcvd/RoamStudio/commit/c239da732003788cc60f939a7352d405991bc372).
+Roam Studio mode recolors [Roam Studio](https://github.com/rcvd/RoamStudio)
+at runtime. No Roam Studio code or CSS is bundled here.
 
-The fallback is built on **Blueprint** by Alexander Rink (MIT license, pinned base commit
-[`fc84719`](https://github.com/rcvd/blueprint/commit/fc847194fee8ac029be34ef7edd94b7f3d394220)).
-Upstream documentation and support links are preserved in
-[docs/upstream-blueprint.md](docs/upstream-blueprint.md).
+The fallback uses **Blueprint** by Alexander Rink (MIT license, pinned at
+[fc84719](https://github.com/rcvd/blueprint/commit/fc847194fee8ac029be34ef7edd94b7f3d394220)).
+See the [original Blueprint documentation](https://github.com/harpreetchima/roam-omarchy-theme/blob/main/docs/upstream-blueprint.md)
+for upstream information and support links.

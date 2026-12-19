@@ -223,6 +223,15 @@ Not guarded, by design:
 
 ### Verification
 
+On December 19, 2026, all 13 default stylesheets in Roam Studio's
+[published revision](https://github.com/rcvd/RoamStudio/commit/b537e792926e21f265954f139bdf0a69b14132c8)
+were checked against 24 Omarchy palettes (19 dark, 5 light). Each stylesheet
+was compiled, recolored, and parsed again to resolve the page background and
+text colors for the selected mode. Both matched the palette in all 312 cases.
+This check used the default options and did not measure rendered pixels.
+
+#### Earlier contrast and browser checks
+
 `src/roamstudio.mjs` was checked against Roam Studio commit
 [`c239da7`](https://github.com/rcvd/RoamStudio/commit/c239da732003788cc60f939a7352d405991bc372):
 all 10 themes × 24 Omarchy palettes (19 dark, 5 light). Compiling a theme takes
@@ -329,8 +338,8 @@ promoted to body text or large panel surfaces. Dark-mode elevation can use
 feed their dark-mode semantic roles, falling back to their normal names.
 
 Every replaced value retains its exact original literal as a `var()` fallback.
-When local palette following is paused, the stylesheet falls back to stock
-Blueprint colors.
+Pausing sync removes the bundled stylesheet and restores the previous
+appearance, including standalone Blueprint if it was active.
 
 ### Mode authority and content boundaries
 
@@ -362,3 +371,12 @@ Intentionally preserved color values:
 - 298 fully transparent colors in invisible shadows and gradient endpoints.
 - 4 Zotero-Roam legacy comma-separated HSL channel tuples (their actual
   color-valued custom properties and Blueprint plugin UI rules are tokenized).
+
+## Releasing a bridge update
+
+Publish the reviewed bridge source first. Set `config.releaseRef` in
+`package.json`, the installer default and the README links and commands
+to the same full commit SHA. The install command passes that SHA through
+to the Python download. A one-off build accepts `ROAM_OMARCHY_REF` with
+a full SHA. The separate Depot listing pins the extension commit that
+contains those references.

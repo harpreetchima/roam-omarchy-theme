@@ -195,6 +195,7 @@ test("the build inlines the module as a private namespace and fills every placeh
   const template = fs.readFileSync(path.join(ROOT, "src", "extension.js.tpl"), "utf8");
   const source = fs.readFileSync(path.join(ROOT, "src", "roamstudio.mjs"), "utf8");
   const out = renderExtension(template, { themeCss: "a { b: '$&' }", roamStudioSource: source });
+  assert.ok(out.startsWith(`/*!\n${fs.readFileSync(path.join(ROOT, "LICENSE"), "utf8").trimEnd()}\n*/\n`));
   assert.equal(out.includes(CSS_PLACEHOLDER), false);
   assert.equal(out.includes(ROAMSTUDIO_PLACEHOLDER), false);
   assert.equal(out.includes(REF_PLACEHOLDER), false);
