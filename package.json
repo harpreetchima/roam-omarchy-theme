@@ -1,6 +1,6 @@
 {
   "name": "roam-omarchy-theme",
-  "version": "1.1.0",
+  "version": "0.10.0",
   "description": "Omarchy Theme Sync brings your desktop palette to Roam Studio or the bundled Blueprint theme on Linux.",
   "license": "MIT",
   "scripts": {
