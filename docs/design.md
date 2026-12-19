@@ -21,7 +21,7 @@ fallback `<style>` is removed, or Roam Studio's mirror is removed and its theme
 re-enabled and its own settings text put back. The root state, the Blueprint
 suppression, both MutationObservers and the bridge `EventSource` stay active.
 
-**Pause and `onunload()`** tear everything down:
+**Pause and `onunload()`** both restore the page and disconnect the bridge.
 
 - injected `<style>` nodes are removed, and Roam Studio's own settings text is
   put back (unless Roam Studio has written newer text since);
@@ -34,6 +34,20 @@ suppression, both MutationObservers and the bridge `EventSource` stay active.
   unload;
 - both MutationObservers are disconnected, the `EventSource` is closed and a
   pending reconnect timer is cancelled.
+
+Roam [runs the same unload hook](https://roamdocs.fyi/developer-documentation/roam-depot-extension-api)
+for disable, uninstall, update and reload. Roam removes its command and
+settings panel. The extension removes its storage listener, cancels panel
+feedback and drops its registration. When several copies are loaded, only
+the newest runs. Its predecessor resumes on unload and the last copy removes
+the shared registry.
+
+**Clear local data** removes only `roam-omarchy-theme:enabled`,
+`roam-omarchy-theme:port` and `roam-omarchy-theme:palette`. The running
+copy pauses and passes that pause to any remaining copies. Other Roam tabs
+sharing the storage area pause when they receive the removal event. A fresh
+load uses defaults. The separate systemd service belongs to the Linux user
+and can serve several graphs, so only the terminal uninstaller removes it.
 
 On macOS, Windows, iOS and Android the extension never creates observers, opens
 no connection and injects nothing.

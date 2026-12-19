@@ -344,8 +344,13 @@ function createFakeEnv({
       if (!this.listeners.has(type)) this.listeners.set(type, []);
       this.listeners.get(type).push(fn);
     }
+    removeEventListener(type, fn) {
+      const remaining = this.listeners.get(type)?.filter((item) => item !== fn);
+      if (remaining?.length) this.listeners.set(type, remaining);
+      else this.listeners.delete(type);
+    }
     emit(type, data) {
-      for (const fn of this.listeners.get(type) || []) fn({ data });
+      for (const fn of this.listeners.get(type) || []) fn({ data, currentTarget: this });
     }
     close() {
       this.closed = true;
@@ -403,7 +408,7 @@ function createFakeEnv({
     counters,
     FakeEventSource,
     FakeMutationObserver,
-    navigator: { userAgent, platform },
+    navigator: { userAgent, platform, clipboard: { writeText: async () => {} } },
     ids: () => head.children.map((n) => n.id),
   };
 }
@@ -1282,8 +1287,8 @@ test("The clipboard feedback timer is cleared when the settings panel unmounts",
       const { component } = loadWithApi(mod);
       const { tree, unmount } = mount(component("omarchy-bridge-setup"));
       const copy = findAll(tree, (n) => n.type === "button" && textOf(n) === "Copy")[0];
-      copy.props.onClick();
-      copy.props.onClick();
+      await copy.props.onClick();
+      await copy.props.onClick();
       assert.deepEqual([...timers.pending.values()], [2000], "one feedback timer at a time");
       unmount();
       assert.equal(timers.pending.size, 0);
@@ -1419,7 +1424,7 @@ test("Settings and README pin the installer, Python download and uninstaller to 
       const oldClipboard = navigator.clipboard;
       try {
         navigator.clipboard = { writeText: async (text) => copied.push(text) };
-        findAll(tree, (n) => n.type === "button" && textOf(n) === "Copy uninstall command")[0].props.onClick();
+        await findAll(tree, (n) => n.type === "button" && textOf(n) === "Copy uninstall command")[0].props.onClick();
         assert.deepEqual(copied, [uninstall]);
       } finally {
         navigator.clipboard = oldClipboard;
@@ -1430,5 +1435,221 @@ test("Settings and README pin the installer, Python download and uninstaller to 
   const { validateReleaseRef } = await import(pathToFileURL(path.join(ROOT, "scripts", "render.mjs")).href);
   for (const bad of [undefined, "", "main", "v1.2.3", pin.slice(0, 10), "z".repeat(40), pin + " ", "a;b", "$(x)"]) {
     assert.throws(() => validateReleaseRef(bad), /Invalid release ref/);
+  }
+});
+
+const DEVICE_KEYS = ["enabled", "port", "palette"].map((key) => `roam-omarchy-theme:${key}`);
+const clearButton = (ui) => ui.panels[0].settings.find((s) => s.id === "omarchy-clear-local").action;
+
+test("Repeated load and unload of one module leave no registration, listener, timer or style behind", async () => {
+  const timers = trackTimers();
+  try {
+    await withExtension({}, async (env, mod) => {
+      const ui = loadWithApi(mod);
+      const again = loadWithApi(mod);
+      assert.equal(again.commands.length + again.panels.length, 0);
+      assert.equal(env.eventSources.length, 1);
+      const source = env.eventSources[0];
+      const { tree, unmount } = mount(ui.component("omarchy-bridge-setup"));
+      await findAll(tree, (n) => n.type === "button" && textOf(n) === "Copy")[0].props.onClick();
+      assert.equal(timers.pending.size, 1);
+      source.emit("palette", JSON.stringify(DARK));
+      const queuedError = source.onerror;
+      mod.onunload();
+      mod.onunload();
+      queuedError();
+      ui.commands[0].callback();
+      source.emit("palette", JSON.stringify(LIGHT));
+      await settle();
+      assert.equal(timers.pending.size, 0);
+      assert.equal(source.listeners.size, 0);
+      assert.equal(source.onerror, null);
+      assert.equal(env.eventSources.length, 1);
+      assert.equal(openSources(env).length, 0);
+      assert.equal(Object.hasOwn(globalThis, COPIES_KEY), false);
+      assert.deepEqual(env.ids(), ["blueprint-css"]);
+      assert.equal(env.localStorage.getItem(DEVICE_KEYS[0]), null);
+      assert.equal(JSON.parse(env.localStorage.getItem(DEVICE_KEYS[2])).mode, "dark");
+      unmount();
+    });
+  } finally {
+    timers.restore();
+  }
+});
+
+test("Unload never removes elements that another owner put under the same IDs", async () => {
+  await withExtension({}, async (env, mod) => {
+    loadWithApi(mod);
+    env.eventSources[0].emit("palette", JSON.stringify(DARK));
+    env.doc.getElementById(FALLBACK_ID).remove();
+    const nodes = [FALLBACK_ID, UI_ID, MIRROR_ID].map((id) => env.addStyle(id, ".other {}"));
+    mod.onunload();
+    await settle();
+    for (const node of nodes) assert.equal(env.doc.getElementById(node.id), node);
+  });
+});
+
+test("A blocked bridge is recoverable and a failed start rolls back the partially loaded copy", async () => {
+  await withExtension({}, async (env, mod) => {
+    env.localStorage.setItem(DEVICE_KEYS[2], JSON.stringify(DARK));
+    globalThis.EventSource = class { constructor() { throw Error("blocked"); } };
+    const ui = loadWithApi(mod);
+    assert.match(ui.status(), /using cached dark/);
+    globalThis.EventSource = env.FakeEventSource;
+    findAll(ui.component("omarchy-status")(), (n) => textOf(n) === "Retry" && n.type === "button")[0].props.onClick();
+    assert.equal(openSources(env).length, 1);
+    mod.onunload();
+
+    const observe = env.FakeMutationObserver.prototype.observe;
+    env.FakeMutationObserver.prototype.observe = function (target, options) {
+      if (target === env.head) throw new Error("missing head");
+      return observe.call(this, target, options);
+    };
+    assert.throws(() => loadWithApi(mod), /missing head/);
+    assert.equal(Object.hasOwn(globalThis, COPIES_KEY), false);
+    assert.deepEqual(env.ids(), ["blueprint-css"]);
+    assert.equal(env.styles.size, 0);
+    assert.equal(env.blueprintStyle.disabled, false);
+    assert.ok(env.observers.every((o) => o.targets.length === 0));
+  });
+});
+
+test("Ordinary reload preserves preferences, explicit cleanup removes only our keys and restores Roam Studio", async () => {
+  await withExtension({}, async (env, mod) => {
+    env.localStorage.setItem(DEVICE_KEYS[0], "false");
+    env.localStorage.setItem(DEVICE_KEYS[1], "51015");
+    env.localStorage.setItem(DEVICE_KEYS[2], JSON.stringify(DARK));
+    env.localStorage.setItem("roam-omarchy-theme:unrelated", "keep");
+    const theme = env.addStyle("roamstudio-theme", RS_THEME_A);
+    const original = ":root { --rs-tag-color: light-dark(#123456, #654321); }";
+    const settings = env.addStyle("roamstudio-settings", original);
+    loadWithApi(mod);
+    mod.onunload();
+    const ui = loadWithApi(mod);
+    assert.equal(ui.status(), "Paused on this device");
+    ui.commands[0].callback();
+    const source = env.eventSources[0];
+    assert.equal(source.url, "http://127.0.0.1:51015/events");
+    assert.equal(theme.disabled, true);
+    assert.notEqual(settings.textContent, original);
+    const late = source.listeners.get("palette")[0];
+    assert.equal(clearButton(ui).content, "Clear local data");
+    clearButton(ui).onClick();
+    late({ currentTarget: source, data: JSON.stringify(LIGHT) });
+    await settle();
+    assert.match(ui.status(), /Local data cleared/);
+    assert.equal(theme.disabled, false);
+    assert.equal(settings.textContent, original);
+    assert.deepEqual(env.ids(), ["blueprint-css", "roamstudio-theme", "roamstudio-settings"]);
+    assert.equal(openSources(env).length, 0);
+    assert.equal(env.localStorage.getItem("roam-omarchy-theme:unrelated"), "keep");
+    for (const key of DEVICE_KEYS) assert.equal(env.localStorage.getItem(key), null);
+    mod.onunload();
+    loadWithApi(mod);
+    assert.equal(openSources(env)[0].url, "http://127.0.0.1:47391/events");
+    assert.equal(theme.disabled, false, "no palette to apply after reset");
+  });
+});
+
+test("A cleanup error is visible, leaves sync paused and does not prevent removing the other keys", async () => {
+  await withExtension({}, async (env, mod) => {
+    const ui = loadWithApi(mod);
+    env.eventSources[0].emit("palette", JSON.stringify(DARK));
+    env.localStorage.setItem(DEVICE_KEYS[1], "51015");
+    const remove = env.localStorage.removeItem;
+    env.localStorage.removeItem = (key) => {
+      if (key === DEVICE_KEYS[1]) throw new Error("denied");
+      remove(key);
+    };
+    clearButton(ui).onClick();
+    assert.match(ui.status(), /Could not clear/);
+    assert.equal(env.localStorage.getItem(DEVICE_KEYS[2]), null);
+    assert.equal(openSources(env).length, 0);
+    env.localStorage.removeItem = remove;
+    clearButton(ui).onClick();
+    assert.match(ui.status(), /Local data cleared/);
+    assert.equal(env.localStorage.getItem(DEVICE_KEYS[1]), null);
+  });
+});
+
+test("Clearing from either copy stays paused through handoff and cancels reconnect", async () => {
+  const env = createFakeEnv();
+  const restore = installGlobals(env, { react: true });
+  const copies = await loadTwoCopies();
+  const timers = trackTimers();
+  const warned = captureWarnings();
+  try {
+    const older = loadWithApi(copies.first.mod);
+    loadWithApi(copies.second.mod);
+    const source = openSources(env)[0];
+    source.emit("palette", JSON.stringify(DARK));
+    source.onerror();
+    assert.equal(timers.pending.size, 1);
+    clearButton(older).onClick();
+    copies.second.mod.onunload();
+    assert.equal(timers.pending.size, 0);
+    assert.equal(openSources(env).length, 0);
+    assert.match(older.status(), /Local data cleared/);
+    assert.deepEqual(env.ids(), ["blueprint-css"]);
+    copies.first.mod.onunload();
+    assert.equal(Object.hasOwn(globalThis, COPIES_KEY), false);
+  } finally {
+    warned.restore();
+    timers.restore();
+    restore();
+    copies.cleanup();
+  }
+});
+
+test("Denied or late clipboard writes never start a success timer after uninstall", async () => {
+  const timers = trackTimers();
+  try {
+    await withExtension({}, async (env, mod) => {
+      const ui = loadWithApi(mod);
+      const { tree, unmount } = mount(ui.component("omarchy-bridge-setup"));
+      const copy = findAll(tree, (n) => n.type === "button" && textOf(n) === "Copy uninstall command")[0];
+      env.navigator.clipboard.writeText = async () => { throw Error("denied"); };
+      await copy.props.onClick();
+      assert.equal(timers.pending.size, 0);
+      let finish;
+      env.navigator.clipboard.writeText = () => new Promise((resolve) => { finish = resolve; });
+      const pending = copy.props.onClick();
+      mod.onunload();
+      finish();
+      await pending;
+      assert.equal(timers.pending.size, 0);
+      unmount();
+    });
+  } finally {
+    timers.restore();
+  }
+});
+
+test("Only a reset in shared local storage pauses this tab, and unload unregisters the listener", async () => {
+  const handlers = new Set();
+  const previous = { addEventListener: globalThis.addEventListener, removeEventListener: globalThis.removeEventListener };
+  globalThis.addEventListener = (type, handler) => { if (type === "storage") handlers.add(handler); };
+  globalThis.removeEventListener = (type, handler) => { if (type === "storage") handlers.delete(handler); };
+  try {
+    await withExtension({}, async (env, mod) => {
+      const ui = loadWithApi(mod);
+      assert.equal(handlers.size, 1);
+      const [storage] = handlers;
+      const reset = { storageArea: env.localStorage, key: DEVICE_KEYS[2], newValue: null };
+      storage({ ...reset, storageArea: {} });
+      storage({ ...reset, key: "unrelated" });
+      storage({ ...reset, newValue: JSON.stringify(DARK) });
+      assert.equal(openSources(env).length, 1);
+      storage(reset);
+      assert.match(ui.status(), /Local data cleared/);
+      assert.equal(openSources(env).length, 0);
+      mod.onunload();
+      assert.equal(handlers.size, 0);
+    });
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete globalThis[key];
+      else globalThis[key] = value;
+    }
   }
 });

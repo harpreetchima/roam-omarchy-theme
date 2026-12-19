@@ -35,12 +35,12 @@ you pause or unload the extension.
 
 The bridge uses Python 3, systemd and the Omarchy CLI. It needs no root
 privileges. The command below downloads and runs a shell script. You can
-inspect the [installer](https://github.com/harpreetchima/roam-omarchy-theme/blob/40db10aaa14533d8d4c0ace84eec1c559bdfeecc/scripts/install-bridge)
-and [Python bridge](https://github.com/harpreetchima/roam-omarchy-theme/blob/40db10aaa14533d8d4c0ace84eec1c559bdfeecc/scripts/omarchy-bridge.py)
+inspect the [installer](https://github.com/harpreetchima/roam-omarchy-theme/blob/0bc33ae84212aafb2b262bb880c1e53ad27a399c/scripts/install-bridge)
+and [Python bridge](https://github.com/harpreetchima/roam-omarchy-theme/blob/0bc33ae84212aafb2b262bb880c1e53ad27a399c/scripts/omarchy-bridge.py)
 at the pinned commit before running it in your terminal.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/harpreetchima/roam-omarchy-theme/40db10aaa14533d8d4c0ace84eec1c559bdfeecc/scripts/install-bridge | ROAM_OMARCHY_REF=40db10aaa14533d8d4c0ace84eec1c559bdfeecc bash
+curl -fsSL https://raw.githubusercontent.com/harpreetchima/roam-omarchy-theme/0bc33ae84212aafb2b262bb880c1e53ad27a399c/scripts/install-bridge | ROAM_OMARCHY_REF=0bc33ae84212aafb2b262bb880c1e53ad27a399c bash
 ```
 
 From a local checkout, run `scripts/install-bridge --dry-run` to preview the
@@ -81,16 +81,32 @@ to see Roam update. The extension works in Roam Desktop and in the browser.
 
 ## Uninstall
 
-1. Disable or unload Omarchy Theme Sync in Roam. For a Developer Mode install,
-   remove it from **Settings → Roam Depot → Developer Extensions**.
-2. On each Linux desktop where you installed the bridge, run the
-   [uninstaller](https://github.com/harpreetchima/roam-omarchy-theme/blob/40db10aaa14533d8d4c0ace84eec1c559bdfeecc/scripts/uninstall-bridge)
+1. **Clear saved data before removing the extension.** Open **Settings →
+   Extensions → Omarchy Theme Sync** and click **Clear local data**. This
+   pauses sync in open tabs and forgets the cached palette, port and on/off
+   setting for all graphs in this browser profile. Repeat in Roam Desktop
+   and in each browser profile where you used sync. If you want the terminal
+   command handy, click **Copy uninstall command**.
+2. **Remove Omarchy Theme Sync from Roam** before reloading. Remove each
+   Developer Mode copy under **Settings → Roam Depot → Developer Extensions**.
+   Unloading restores your previous theme and closes the connection. Roam
+   uses the same unload step for updates and reloads, so it keeps your
+   preferences unless you clear them first. Reloading an installed copy
+   starts sync again with the defaults after a reset.
+3. **Remove the Linux bridge separately** once no other graph needs it.
+   On each Linux desktop where you installed it, run the
+   [uninstaller](https://github.com/harpreetchima/roam-omarchy-theme/blob/0bc33ae84212aafb2b262bb880c1e53ad27a399c/scripts/uninstall-bridge)
    below, or run `scripts/uninstall-bridge` from a local checkout. It stops
    and disables the user service and removes the service file, hook and bridge.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/harpreetchima/roam-omarchy-theme/40db10aaa14533d8d4c0ace84eec1c559bdfeecc/scripts/uninstall-bridge | bash
+curl -fsSL https://raw.githubusercontent.com/harpreetchima/roam-omarchy-theme/0bc33ae84212aafb2b262bb880c1e53ad27a399c/scripts/uninstall-bridge | bash
 ```
+
+If the uninstaller reports a systemd error, check
+`systemctl --user status roam-omarchy-bridge.service`, resolve the error
+and run the uninstaller again. A successful removal leaves no active bridge
+service. You can safely repeat the command.
 
 ## What crosses the connection
 

@@ -43,6 +43,7 @@ const UNINSTALL_CMD = `curl -fsSL ${RAW_BASE}/uninstall-bridge | bash`;
 const STORAGE_ENABLED = "roam-omarchy-theme:enabled";
 const STORAGE_PORT = "roam-omarchy-theme:port";
 const STORAGE_PALETTE = "roam-omarchy-theme:palette";
+const DEVICE_KEYS = [STORAGE_ENABLED, STORAGE_PORT, STORAGE_PALETTE];
 const RECONNECT_DELAYS = [1000, 2000, 5000, 10000, 30000];
 
 const COLOR_KEYS = Object.freeze([
@@ -81,7 +82,9 @@ function validatePalette(value) {
 }
 
 function parsePort(value) {
-  const parsed = Number.parseInt(String(value ?? ""), 10);
+  const text = String(value ?? "").trim();
+  if (!/^\d+$/.test(text)) return null;
+  const parsed = Number(text);
   return Number.isInteger(parsed) && parsed >= MIN_PORT && parsed <= MAX_PORT ? parsed : null;
 }
 
@@ -95,10 +98,11 @@ function readStorage(key) {
 
 function writeStorage(key, value) {
   try {
-    if (value === null) globalThis.localStorage?.removeItem(key);
-    else globalThis.localStorage?.setItem(key, value);
+    if (value === null) globalThis.localStorage.removeItem(key);
+    else globalThis.localStorage.setItem(key, value);
+    return true;
   } catch {
-    // Ignore storage quota or sandbox restrictions.
+    return false;
   }
 }
 
@@ -130,6 +134,7 @@ let bridgeStatus = "idle"; // "inactive" | "paused" | "connecting" | "connected"
 let eventSource = null;
 let reconnectTimer = null;
 let reconnectAttempt = 0;
+let resetStatus = null;
 let styleNode = null;
 let rootOwnership = null;
 let rootObserver = null;
@@ -151,11 +156,11 @@ let rsFailure = null; // { key, error }: the exact inputs that last failed to re
 let rsUiNode = null;
 let queued = false;
 const listeners = new Set();
+const panelCleanups = new Set();
 
 // Roam can load this extension more than once on a page: a developer copy registered
-// twice, or a Roam Depot install beside a developer copy. Two running copies each
-// remove the other's stylesheet and mirrors (found by id) and answer each other's
-// writes through their observers, an endless chain of microtasks that freezes Roam.
+// twice, or a Roam Depot install beside a developer copy. Two running copies can
+// answer each other's writes in an endless chain of observer microtasks.
 // So every copy on the page joins one list and only the newest runs; when it unloads,
 // the newest copy still loaded takes over. Each copy's command and settings act on
 // the running copy.
@@ -165,19 +170,20 @@ const thisCopy = {
   stop,
   setEnabled,
   setPort,
+  clearLocalData,
   retry: () => connectBridge({ manual: true }),
   snapshot: getSnapshot,
   listeners,
 };
 
 function loadedCopies() {
-  if (!Array.isArray(globalThis[COPIES_KEY])) globalThis[COPIES_KEY] = [];
-  return globalThis[COPIES_KEY];
+  return Array.isArray(globalThis[COPIES_KEY]) ? globalThis[COPIES_KEY] : [];
 }
 
 function runningCopy() {
   const copies = loadedCopies();
-  return copies[copies.length - 1] ?? thisCopy;
+  // A late callback from an unloaded panel must not control a different copy.
+  return copies.includes(thisCopy) ? copies[copies.length - 1] : thisCopy;
 }
 
 function notifyListeners() {
@@ -200,6 +206,7 @@ function getSnapshot() {
     port,
     palette,
     bridgeStatus,
+    resetStatus,
     engine,
     // Roam Studio is shown with its own colors because recoloring failed.
     degraded: rsFailure !== null,
@@ -275,16 +282,9 @@ function releaseRoot() {
 }
 
 function releaseStyle() {
-  if (styleNode) {
-    try {
-      styleNode.remove();
-    } catch {
-      // Ignore detached node errors.
-    }
-    styleNode = null;
-  }
-  const stray = globalThis.document?.getElementById?.(STYLE_ID);
-  if (stray) stray.remove();
+  // Only remove nodes created by this instance, even if an ID has been reused.
+  removeNode(styleNode);
+  styleNode = null;
 }
 
 function releaseBlueprint() {
@@ -504,10 +504,6 @@ function releaseRoamStudio() {
   rsUiNode = null;
   rsRender = null;
   rsFailure = null;
-  const doc = globalThis.document;
-  for (const id of [RS_MIRROR_ID, RS_UI_ID]) {
-    removeNode(doc?.getElementById?.(id));
-  }
 }
 
 function precedes(a, b) {
@@ -680,8 +676,8 @@ function queueReconcile() {
   queued = true;
   queueMicrotask(() => {
     queued = false;
-    // Stopped since: releasing again would remove the running copy's nodes by id.
-    if (active) reconcile();
+    // Ignore work queued before a pause, handoff or unload.
+    if (active && enabled) reconcile();
   });
 }
 
@@ -691,12 +687,16 @@ function disconnectBridge() {
     reconnectTimer = null;
   }
   if (eventSource) {
+    const source = eventSource;
+    eventSource = null;
+    source.onerror = null;
+    source.removeEventListener("palette", receivePalette);
+    source.removeEventListener("unavailable", receiveUnavailable);
     try {
-      eventSource.close();
+      source.close();
     } catch {
       // Ignore close errors.
     }
-    eventSource = null;
   }
 }
 
@@ -708,6 +708,32 @@ function scheduleReconnect() {
     reconnectTimer = null;
     connectBridge();
   }, delay);
+}
+
+function receivePalette(event) {
+  if (!eventSource || eventSource !== event.currentTarget || !active) return;
+  let parsed;
+  try {
+    parsed = JSON.parse(event.data);
+  } catch {
+    return;
+  }
+  if (!parsed || parsed.version !== 1) return;
+  const valid = validatePalette(parsed);
+  if (!valid) return;
+  palette = valid;
+  writeStorage(STORAGE_PALETTE, JSON.stringify(valid));
+  bridgeStatus = "connected";
+  reconnectAttempt = 0;
+  reconcile();
+  notifyListeners();
+}
+
+function receiveUnavailable(event) {
+  if (!eventSource || eventSource !== event.currentTarget || !active) return;
+  bridgeStatus = "unavailable";
+  reconnectAttempt = 0;
+  notifyListeners();
 }
 
 function connectBridge({ manual = false } = {}) {
@@ -731,35 +757,18 @@ function connectBridge({ manual = false } = {}) {
   bridgeStatus = "connecting";
   notifyListeners();
 
-  const source = new globalThis.EventSource(`http://127.0.0.1:${port}/events`);
+  let source;
+  try {
+    source = new globalThis.EventSource(`http://127.0.0.1:${port}/events`);
+  } catch {
+    // A client may forbid loopback access. Keep the cached palette and Retry.
+    bridgeStatus = "disconnected";
+    notifyListeners();
+    return;
+  }
   eventSource = source;
-
-  source.addEventListener("palette", (event) => {
-    if (eventSource !== source || !active) return;
-    let parsed;
-    try {
-      parsed = JSON.parse(event.data);
-    } catch {
-      return;
-    }
-    if (!parsed || parsed.version !== 1) return;
-    const valid = validatePalette(parsed);
-    if (!valid) return;
-    palette = valid;
-    writeStorage(STORAGE_PALETTE, JSON.stringify(valid));
-    bridgeStatus = "connected";
-    reconnectAttempt = 0;
-    reconcile();
-    notifyListeners();
-  });
-
-  source.addEventListener("unavailable", () => {
-    if (eventSource !== source || !active) return;
-    bridgeStatus = "unavailable";
-    reconnectAttempt = 0;
-    notifyListeners();
-  });
-
+  source.addEventListener("palette", receivePalette);
+  source.addEventListener("unavailable", receiveUnavailable);
   source.onerror = () => {
     if (eventSource !== source) return;
     disconnectBridge();
@@ -769,33 +778,56 @@ function connectBridge({ manual = false } = {}) {
   };
 }
 
+// Roam calls the same unload hook for updates, disabling and uninstall.
+// Only an explicit user action should erase the cache and device preferences.
+function pauseAfterReset(status) {
+  disconnectBridge();
+  enabled = false;
+  palette = null;
+  port = DEFAULT_PORT;
+  bridgeStatus = "paused";
+  resetStatus = status;
+  releaseAll();
+  notifyListeners();
+}
+
+function clearLocalData() {
+  if (!active || !supportedPlatform) return;
+  const removed = DEVICE_KEYS.map((key) => writeStorage(key, null));
+  pauseAfterReset(removed.every(Boolean) ? "cleared" : "failed");
+}
+
+function onStorageChange(event) {
+  // Other Roam tabs share these keys. Stop them from immediately recaching.
+  if (!active || resetStatus || event.newValue !== null || !DEVICE_KEYS.includes(event.key)) return;
+  if (event.storageArea === globalThis.localStorage) pauseAfterReset("cleared");
+}
+
 function setEnabled(next) {
+  if (!active || !supportedPlatform) return;
+  resetStatus = null;
   enabled = Boolean(next);
   writeStorage(STORAGE_ENABLED, enabled ? "true" : "false");
   if (!enabled) {
     disconnectBridge();
-    bridgeStatus = supportedPlatform ? "paused" : "inactive";
+    bridgeStatus = "paused";
     reconcile();
     notifyListeners();
     return;
   }
-  if (supportedPlatform) {
-    palette = palette || readCachedPalette();
-    reconcile();
-    connectBridge({ manual: true });
-  } else {
-    bridgeStatus = "inactive";
-    reconcile();
-    notifyListeners();
-  }
+  palette = palette || readCachedPalette();
+  reconcile();
+  connectBridge({ manual: true });
 }
 
 function setPort(nextPort) {
+  if (!active || !supportedPlatform) return false;
   const valid = parsePort(nextPort);
   if (valid === null || valid === port) return false;
+  resetStatus = null;
   port = valid;
   writeStorage(STORAGE_PORT, String(valid));
-  if (supportedPlatform && enabled) {
+  if (enabled) {
     connectBridge({ manual: true });
   } else {
     notifyListeners();
@@ -811,6 +843,8 @@ function engineSuffix(snap) {
 
 function statusLabel(snap = getSnapshot()) {
   if (!snap.supportedPlatform) return "Inactive (Omarchy runs on Linux)";
+  if (snap.resetStatus === "failed") return "Paused · Could not clear all local data";
+  if (snap.resetStatus === "cleared") return "Local data cleared · Paused until reload";
   if (!snap.enabled) return "Paused on this device";
   if (snap.bridgeStatus === "connected" && snap.palette) return `Connected · ${snap.palette.mode}${engineSuffix(snap)}`;
   if (snap.bridgeStatus === "connecting") return "Connecting…";
@@ -822,6 +856,12 @@ function createSettingsPanel(extensionAPI) {
   if (!extensionAPI?.settings?.panel?.create) return;
   const React = globalThis.React;
   const BP = globalThis.Blueprint?.Core;
+  const resetSettings = supportedPlatform ? [{
+    id: "omarchy-clear-local",
+    name: "Before uninstalling",
+    description: "Pause sync and erase the cached palette, port and preference across graphs in this browser or app. Remove the Linux service separately.",
+    action: { type: "button", content: "Clear local data", onClick: () => runningCopy().clearLocalData() },
+  }] : [];
 
   // Fallback for environments without React (e.g. minimal unit tests).
   if (!React?.createElement) {
@@ -838,6 +878,7 @@ function createSettingsPanel(extensionAPI) {
             onClick: () => runningCopy().setEnabled(!runningCopy().snapshot().enabled),
           },
         },
+        ...resetSettings,
       ],
     });
     return;
@@ -873,11 +914,13 @@ function createSettingsPanel(extensionAPI) {
     const toggle = snap.supportedPlatform
       ? BP?.Switch
         ? h(BP.Switch, {
+            "aria-label": "Follow Omarchy palette",
             checked: snap.enabled,
             style: { marginBottom: 0 },
             onChange: (evt) => runningCopy().setEnabled(evt.target.checked),
           })
         : h("input", {
+            "aria-label": "Follow Omarchy palette",
             type: "checkbox",
             checked: snap.enabled,
             onChange: (evt) => runningCopy().setEnabled(evt.target.checked),
@@ -911,26 +954,40 @@ function createSettingsPanel(extensionAPI) {
   function BridgeSetupControl() {
     const snap = useSnapshot();
     const [copied, setCopied] = React.useState(null);
+    const [manualCommand, setManualCommand] = React.useState(null);
     const [expanded, setExpanded] = React.useState(false);
-    // The "Copied" feedback timer never outlives the settings panel.
+    // Roam may unload the extension before React unmounts the panel.
     const copiedTimer = React.useRef(null);
-    React.useEffect(
-      () => () => {
+    const copyRequest = React.useRef(0);
+    React.useEffect(() => {
+      const cleanup = () => {
+        copyRequest.current++;
         clearTimeout(copiedTimer.current);
         copiedTimer.current = null;
-      },
-      [],
-    );
+        panelCleanups.delete(cleanup);
+      };
+      panelCleanups.add(cleanup);
+      return cleanup;
+    }, []);
 
     if (!snap.supportedPlatform) {
       return BP?.Tag ? h(BP.Tag, { minimal: true }, "Linux only") : h("span", null, "Linux only");
     }
 
     const showCommands = expanded || snap.bridgeStatus !== "connected";
-    const copyText = (kind, text) => {
-      globalThis.navigator?.clipboard?.writeText?.(text)?.catch?.(() => {});
-      setCopied(kind);
+    const copyText = async (kind, text) => {
+      const request = ++copyRequest.current;
       clearTimeout(copiedTimer.current);
+      setCopied(null);
+      setManualCommand(null);
+      try {
+        await globalThis.navigator.clipboard.writeText(text);
+      } catch {
+        if (request === copyRequest.current) setManualCommand(text);
+        return;
+      }
+      if (request !== copyRequest.current) return;
+      setCopied(kind);
       copiedTimer.current = setTimeout(() => {
         copiedTimer.current = null;
         setCopied((cur) => (cur === kind ? null : cur));
@@ -953,7 +1010,8 @@ function createSettingsPanel(extensionAPI) {
         ? h(BP.Button, {
             minimal: true,
             icon: copied === kind ? "tick" : "clipboard",
-            title: copied === kind ? "Copied" : "Copy command",
+            title: copied === kind ? "Copied" : "Copy install command",
+            "aria-label": "Copy install command",
             onClick: () => copyText(kind, text),
           })
         : h(
@@ -964,6 +1022,7 @@ function createSettingsPanel(extensionAPI) {
 
       return BP?.InputGroup
         ? h(BP.InputGroup, {
+            "aria-label": "Install command",
             readOnly: true,
             value: text,
             rightElement: copyBtn,
@@ -972,7 +1031,7 @@ function createSettingsPanel(extensionAPI) {
         : h(
             "div",
             { style: { display: "flex", gap: "6px" } },
-            h("input", { readOnly: true, value: text, style: { fontFamily: "monospace", flex: 1 } }),
+            h("input", { "aria-label": "Install command", readOnly: true, value: text, style: { fontFamily: "monospace", flex: 1 } }),
             copyBtn,
           );
     };
@@ -993,6 +1052,12 @@ function createSettingsPanel(extensionAPI) {
           ? h(BP?.Button ?? "button", { type: "button", onClick: () => setExpanded(false) }, "Hide")
           : null,
       ),
+      manualCommand
+        ? h("label", { role: "status" },
+            manualCommand === UNINSTALL_CMD ? "Copy the uninstall command manually" : "Copy the install command manually",
+            h("input", { readOnly: true, value: manualCommand, onFocus: (evt) => evt.target.select(), style: { width: "100%" } }),
+          )
+        : null,
     );
   }
 
@@ -1018,6 +1083,7 @@ function createSettingsPanel(extensionAPI) {
       { style: { display: "flex", alignItems: "center", gap: "6px" } },
       BP?.InputGroup
         ? h(BP.InputGroup, {
+            "aria-label": "Bridge port",
             value: draft,
             placeholder: String(DEFAULT_PORT),
             style: { width: "100px", fontFamily: "monospace" },
@@ -1027,6 +1093,7 @@ function createSettingsPanel(extensionAPI) {
             },
           })
         : h("input", {
+            "aria-label": "Bridge port",
             value: draft,
             style: { width: "90px", fontFamily: "monospace" },
             onChange: (evt) => setDraft(evt.target.value),
@@ -1056,6 +1123,7 @@ function createSettingsPanel(extensionAPI) {
         description: "Loopback port for the local Omarchy bridge (default 47391, device-local).",
         action: { type: "reactComponent", component: PortControl },
       },
+      ...resetSettings,
     ],
   });
 }
@@ -1070,9 +1138,11 @@ function readDeviceState() {
 
 // Runs this copy. Device state is read again: a copy taking over from another picks
 // up the settings and palette that copy left in localStorage.
-function start() {
+function start(reset = null) {
   readDeviceState();
   active = true;
+  resetStatus = reset;
+  if (supportedPlatform) globalThis.addEventListener?.("storage", onStorageChange);
 
   // Observers exist only where the extension can ever act (inert elsewhere).
   if (supportedPlatform && typeof globalThis.MutationObserver === "function") {
@@ -1092,6 +1162,10 @@ function start() {
     return;
   }
 
+  if (resetStatus) {
+    pauseAfterReset(resetStatus);
+    return;
+  }
   reconcile();
   if (enabled) {
     connectBridge({ manual: true });
@@ -1105,13 +1179,19 @@ function start() {
 function stop() {
   active = false;
   queued = false;
+  if (supportedPlatform) globalThis.removeEventListener?.("storage", onStorageChange);
   disconnectBridge();
   releaseAll();
   rootObserver = null;
   headObserver = null;
+  palette = null;
+  bridgeStatus = "idle";
+  resetStatus = null;
 }
 
 function onload({ extensionAPI } = {}) {
+  const copies = loadedCopies();
+  if (copies.includes(thisCopy)) return;
   readDeviceState();
 
   if (extensionAPI?.ui?.commandPalette?.addCommand) {
@@ -1123,26 +1203,36 @@ function onload({ extensionAPI } = {}) {
 
   createSettingsPanel(extensionAPI);
 
-  const copies = loadedCopies();
   const previous = copies[copies.length - 1];
+  const reset = previous?.snapshot().resetStatus;
   if (previous) {
     console.warn("Omarchy Theme Sync: another copy of this extension is loaded; only the newest one runs.");
     previous.stop();
   }
   copies.push(thisCopy);
-  start();
+  globalThis[COPIES_KEY] = copies;
+  try {
+    start(reset);
+  } catch (error) {
+    // Undo partial initialization and resume the prior copy, if any.
+    onunload();
+    throw error;
+  }
 }
 
 function onunload() {
   const copies = loadedCopies();
   const index = copies.indexOf(thisCopy);
-  if (index >= 0) copies.splice(index, 1);
+  if (index < 0) return;
+  copies.splice(index, 1);
+  if (!copies.length) delete globalThis[COPIES_KEY];
+  for (const cleanup of panelCleanups) cleanup();
   listeners.clear();
-  // A copy that is not running has nothing on the page, and releasing again would
-  // remove the running copy's nodes, which share its ids.
+  // An idle copy must leave the running copy alone.
   if (!active) return;
+  const reset = resetStatus;
   stop();
-  copies[copies.length - 1]?.start();
+  copies[copies.length - 1]?.start(reset);
 }
 
 export default {
