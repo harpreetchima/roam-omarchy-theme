@@ -15,7 +15,11 @@ jobs:
           node-version: "22"
       - name: Build Roam Depot extension
         run: bash build.sh
-      - name: Verify extension.js generated
-        run: test -s extension.js
+      - name: Check the files distributed by Roam Depot
+        run: |
+          test -s README.md
+          test -s CHANGELOG.md
+          test -s extension.js
+          node --input-type=module --check < extension.js
       - name: Run tests
         run: npm test

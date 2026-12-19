@@ -8,6 +8,8 @@ export const ROAMSTUDIO_PLACEHOLDER = "/*__OMARCHY_ROAMSTUDIO__*/ null";
 export const REF_PLACEHOLDER = '/*__OMARCHY_RELEASE_REF__*/ null';
 const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 export const DEFAULT_RELEASE_REF = validateReleaseRef(pkg.config?.releaseRef);
+// Depot distributes the generated module without the repository's LICENSE file.
+const license = readFileSync(new URL("../LICENSE", import.meta.url), "utf8").trimEnd();
 
 // The extension hands users a shell command. Never embed a moving branch or tag.
 export function validateReleaseRef(ref) {
@@ -42,8 +44,9 @@ export function renderExtension(template, { themeCss, roamStudioSource, releaseR
     }
   }
   // Function replacements: `$` sequences in the inserted text stay literal.
-  return template
+  const body = template
     .replace(CSS_PLACEHOLDER, () => JSON.stringify(themeCss))
     .replace(ROAMSTUDIO_PLACEHOLDER, () => inlineModule(roamStudioSource))
     .replace(REF_PLACEHOLDER, () => JSON.stringify(ref));
+  return `/*!\n${license}\n*/\n${body}`;
 }
